@@ -18,6 +18,9 @@ public sealed partial class KitchenView : Component
 
     protected override Node Build()
     {
+        if (Environment.GetEnvironmentVariable("KITCHEN_UI_DEMO") == "1")
+            _ = DumpAsync();
+
         return Absolute(
                 Stack(TopBar()).At(16, 16).Width(1248).Height(72),
                 Stack(Rail()).At(16, 104).Width(132).Height(548),
@@ -27,6 +30,12 @@ public sealed partial class KitchenView : Component
             .Height(820)
             .Background(Tokens.Scrim)
             .OnScroll(OnScroll, first: true);
+    }
+
+    private async Task DumpAsync()
+    {
+        await Task.Delay(800, Unmounted);
+        LayoutDump.Write(this, "kitchen-layout");
     }
 
     private Node Center() =>
@@ -55,6 +64,7 @@ public sealed partial class KitchenView : Component
             .CornerRadius(4)
             .Background(active ? Tokens.Fire : Tokens.StrokeStrong)
             .Transition(StyleProperties.Background | StyleProperties.CornerRadii, MotionKit.Base)
+            .TestId("screen-" + index)
             .OnPointerPressed(_ => _state.ScreenIndex = index)
             .ToolTip(index == 0 ? I18n.T("kitchen.screen.prep") : I18n.T("kitchen.screen.flow"));
     }
@@ -71,6 +81,7 @@ public sealed partial class KitchenView : Component
             .Background(Tokens.Panel)
             .Hover(s => s.Background(Tokens.PanelRaised).Transition(StyleProperties.Background, MotionKit.Quick))
             .Transition(StyleProperties.Background, MotionKit.Quick)
+            .TestId("window-" + window.Id)
             .OnPointerPressed(_ => _state.AddCard(CardSource.Window, window.Id, window.Title, window.App, 48, 48))
             .ToolTip(I18n.T("windows.title"))
             .MaxWidth(260);
@@ -100,6 +111,7 @@ public sealed partial class KitchenView : Component
             .Background(active ? Tokens.FireSoft : Color.Transparent)
             .Hover(s => s.Background(active ? Tokens.FireSoft : Tokens.PanelRaised).Transition(StyleProperties.Background, MotionKit.Quick))
             .Transition(StyleProperties.Background, MotionKit.Quick)
+            .TestId("verb-" + verb.ToString().ToLowerInvariant())
             .OnPointerPressed(_ => _state.PickVerb(verb))
             .ToolTip(I18n.T("verbs." + verb.ToString().ToLowerInvariant()))
             .TabStop(true);
@@ -162,6 +174,7 @@ public sealed partial class KitchenView : Component
             .Opacity(snapshot.Used ? 0.55f : 1f)
             .Hover(s => s.Background(Tokens.FireSoft).Transition(StyleProperties.Background, MotionKit.Quick))
             .Transition(StyleProperties.Background, MotionKit.Quick)
+            .TestId("snap-" + snapshot.Id)
             .OnPointerPressed(_ => DropSnapshot(snapshot))
             .Draggable(e =>
             {

@@ -111,7 +111,8 @@ These are known and deliberate for the first version:
 - **The pet does not click through.** The transparent area of its window still takes the pointer; there is no
   `WS_EX_TRANSPARENT` yet.
 - **Ctrl + wheel** is wired on the kitchen root; a child that scrolls may swallow it.
-- **Layout is fixed** for a 1280x820 kitchen window while the flow layout settles.
+- **The kitchen window is a fixed 1280x820.** Sizes are measured for that surface; resizing is off until the
+  layout is made to flow.
 
 ## Licence
 

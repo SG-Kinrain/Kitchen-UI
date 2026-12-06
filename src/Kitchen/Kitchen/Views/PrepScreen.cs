@@ -28,7 +28,7 @@ public sealed partial class PrepScreen : Component
                         {
                             _cards.Clear();
                             foreach (CountertopCard card in _state.Cards)
-                                _cards.Add(new CardView(_state, card, _cards.Count));
+                                _cards.Add(new CardView(_state, card, _cards.Count).At(card.X, card.Y));
                             return (Node)Absolute(_cards.Cast<Node>().ToArray())
                                 .Width(AreaWidth)
                                 .Height(AreaHeight);
@@ -51,6 +51,7 @@ public sealed partial class PrepScreen : Component
                             .Background(Tokens.Fire)
                             .Hover(s => s.Background(Tokens.Fire).Opacity(0.88f).Transition(StyleProperties.Opacity, MotionKit.Quick))
                             .Transition(StyleProperties.Opacity, MotionKit.Quick)
+                            .TestId("fire")
                             .OnPointerPressed(_ => Fire())
                             .ToolTip(I18n.T("kitchen.fire"))
                             .TabStop(true))
@@ -69,15 +70,17 @@ public sealed partial class PrepScreen : Component
         _state.Firing = true;
         for (int i = 0; i < _cards.Count; i++)
             _ = _cards[i].FlyAwayAsync(i);
-        _ = FinishAsync();
+
+        // The round starts as the cards leave, so the pet is already working while the curtain goes up.
+        _state.Engine.Start("mock.goal.tidy");
+        _ = CurtainAsync();
     }
 
-    private async Task FinishAsync()
+    private async Task CurtainAsync()
     {
-        await Task.Delay(620, Unmounted);
+        await Task.Delay(560, Unmounted);
         _state.Firing = false;
         _state.KitchenOpen = false;
-        _state.Engine.Start("mock.goal.tidy");
     }
 
     private void DrawEdges(CanvasContext canvas)
@@ -162,7 +165,7 @@ public sealed partial class CardView : Component
                 .Scale(_lift.Value)
                 .Opacity(_fade.Value)
                 .BorderColor(_state.PendingFromId == _card.Id ? Tokens.Fire : Tokens.Stroke))
-            .At(_card.X, _card.Y)
+            .TestId("card-" + _card.Id)
             .Draggable(OnDrag, threshold: 5)
             .OnPointerReleased(_ =>
             {

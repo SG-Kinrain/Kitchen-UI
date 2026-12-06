@@ -14,8 +14,28 @@ public sealed class MainApp : App
     protected override Window MainWindow()
     {
         I18n.Use(I18n.Culture);
-        if (Environment.GetEnvironmentVariable("KITCHEN_UI_DEMO") == "1")
+        string demo = Environment.GetEnvironmentVariable("KITCHEN_UI_DEMO") ?? string.Empty;
+        if (demo == "2")
+        {
             _state.KitchenOpen = true;
+            var round = new RoundInfo { Index = 1, Goal = I18n.T("mock.goal.tidy") };
+            round.Steps.Add(new StepNode { Id = "s1", Round = 1, Title = "Thought about it", Detail = "planner", Status = StepStatus.Done });
+            round.Steps.Add(new StepNode { Id = "s2", Round = 1, Title = "Scanned 142 folders, 3 hits", Detail = @"D:\assets\brutalist", Status = StepStatus.Done });
+            round.Steps.Add(new StepNode { Id = "s3", Round = 1, Title = "Edited poster.psd", Detail = "diff +1 -1", Status = StepStatus.Done });
+            round.Steps.Add(new StepNode { Id = "s4", Round = 1, Title = "Drifting", Detail = "scope-drift", Status = StepStatus.Blocked, Pacing = TrafficLight.Yellow });
+            _state.Rounds.Add(round);
+            _state.ScreenIndex = 1;
+        }
+
+        if (demo == "1" || demo == "2")
+        {
+            _state.KitchenOpen = true;
+
+            // A demo state for screenshots: two cards and a read line between them.
+            CountertopCard window = _state.AddCard(CardSource.Window, "win-1", "Brutalist_Textures", "Explorer", 72, 56);
+            CountertopCard poster = _state.AddCard(CardSource.Snapshot, _state.Snapshots[2].Id, "Reference board", "link", 420, 232);
+            _state.AddEdge(window.Id, poster.Id, VerbKind.Reference);
+        }
         return new Window(I18n.T("app.name"), new Size(340, 300), () => new PetView(_state))
         {
             Backdrop = Backdrop.Transparent,
