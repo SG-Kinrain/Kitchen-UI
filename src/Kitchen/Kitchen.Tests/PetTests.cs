@@ -42,4 +42,21 @@ public sealed class PetTests
         ui.RunUntilIdle();
         Assert.IsFalse(state.KitchenOpen, "another closes it");
     }
+
+    [TestMethod]
+    public void ClickingThePetAfterADragStillOpensTheKitchen()
+    {
+        var state = new AppState();
+        using UITest ui = UITest.Mount(() => new PetView(state), new Size(340, 320));
+        ui.RunUntilIdle();
+
+        Node pet = ui.FindByTestId("pet");
+        ui.Drag(pet, new Point(pet.Bounds.X + pet.Bounds.Width / 2 + 80, pet.Bounds.Y + pet.Bounds.Height / 2 + 40));
+        ui.RunUntilIdle();
+        Assert.IsFalse(state.KitchenOpen, "a drag should not accidentally open the kitchen");
+
+        ui.Click(pet);
+        ui.RunUntilIdle();
+        Assert.IsTrue(state.KitchenOpen, "a click right after a drag must open the kitchen");
+    }
 }

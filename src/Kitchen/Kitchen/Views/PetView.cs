@@ -28,7 +28,12 @@ public sealed partial class PetView : Component
     private readonly Animated<float> _hop;
     private bool _dragged;
     private bool _dragging;
-    private Point _dragStart;
+    private Point _dragStartLogical;
+    private int _dragStartCursorX;
+    private int _dragStartCursorY;
+    private int _dragStartWinX;
+    private int _dragStartWinY;
+    private bool _dragUsesScreenCoords;
     private bool _isClickThrough;
 
     public PetView(AppState state)
@@ -56,11 +61,16 @@ public sealed partial class PetView : Component
                     .FocusVisible(s => s.Ring(Tokens.FocusRing, 2f, 2f))
                     .DropTarget(DragEffects.Copy, DataFormat.Files, DataFormat.Text, DataFormat.Url)
                     .OnDrop(OnDropOnPetAsync)
+                    .OnPointerPressed(_ => _dragged = false)
                     .Draggable(OnDrag, threshold: 8)
                     .OnPointerReleased(_ =>
                     {
                         if (_dragged)
+                        {
+                            _dragged = false;
                             return;
+                        }
+
                         ToggleKitchen();
                     })
                     .OnKeyDown(OnKeyDown)
@@ -284,20 +294,44 @@ public sealed partial class PetView : Component
         if (window is null)
             return;
 
+        nint handle = window.NativeHandle;
         switch (e.Phase)
         {
             case DragPhase.Started:
-                _dragged = false;
+                _dragged = true;
                 _dragging = true;
-                _dragStart = window.Position;
+                _dragStartLogical = window.Position;
+
+                // Use physical screen coordinates on a real OS window so moving the window never feeds back into
+                // window-relative pointer deltas (which otherwise makes the window oscillate/jitter).
+                _dragUsesScreenCoords = handle != 0
+                    && _state.Desktop.TryGetCursorScreenPoint(out _dragStartCursorX, out _dragStartCursorY)
+                    && _state.Desktop.TryGetWindowRect(handle, out _dragStartWinX, out _dragStartWinY, out _, out _);
+
+                if (_dragUsesScreenCoords)
+                    SetClickThrough(handle, false);
                 break;
+
             case DragPhase.Moved:
                 _dragged = true;
-                window.Position = new Point(_dragStart.X + e.Total.X, _dragStart.Y + e.Total.Y);
+                if (_dragUsesScreenCoords && _state.Desktop.TryGetCursorScreenPoint(out int curX, out int curY))
+                {
+                    int targetX = _dragStartWinX + (curX - _dragStartCursorX);
+                    int targetY = _dragStartWinY + (curY - _dragStartCursorY);
+                    _state.Desktop.TryMoveWindow(handle, targetX, targetY);
+                }
+                else
+                {
+                    // Headless test fallback (no native HWND, so window-local coordinates do not shift under the pointer).
+                    window.Position = new Point(_dragStartLogical.X + e.Total.X, _dragStartLogical.Y + e.Total.Y);
+                }
+
                 break;
+
             case DragPhase.Ended:
             case DragPhase.Cancelled:
                 _dragging = false;
+                _dragUsesScreenCoords = false;
                 break;
         }
     }

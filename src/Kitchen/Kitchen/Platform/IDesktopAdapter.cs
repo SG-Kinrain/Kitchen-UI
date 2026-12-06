@@ -51,6 +51,9 @@ public interface IDesktopAdapter
     /// <summary>Gets a window's bounding rectangle in screen physical pixels.</summary>
     bool TryGetWindowRect(nint handle, out int left, out int top, out int right, out int bottom);
 
+    /// <summary>Moves a window to screen physical pixel coordinates without resizing or activating it.</summary>
+    bool TryMoveWindow(nint handle, int screenX, int screenY);
+
     /// <summary>Gets the DPI scale factor of the monitor that holds a window (1.0 = 96 DPI).</summary>
     float GetWindowScale(nint handle);
 
@@ -200,6 +203,14 @@ public sealed unsafe class WindowsDesktop : IDesktopAdapter
         right = r.Right;
         bottom = r.Bottom;
         return true;
+    }
+
+    /// <inheritdoc/>
+    public bool TryMoveWindow(nint handle, int screenX, int screenY)
+    {
+        if (!OperatingSystem.IsWindows() || handle == 0)
+            return false;
+        return SetWindowPos(handle, 0, screenX, screenY, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
     }
 
     /// <inheritdoc/>

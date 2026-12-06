@@ -21,6 +21,7 @@ public sealed class PolishAndCompatibilityTests
         public bool TryApplyFramelessOverlay(nint handle, bool hideFromTaskbar = false) => true;
         public bool TryGetCursorScreenPoint(out int x, out int y) { x = 0; y = 0; return false; }
         public bool TryGetWindowRect(nint handle, out int left, out int top, out int right, out int bottom) { left = top = right = bottom = 0; return false; }
+        public bool TryMoveWindow(nint handle, int screenX, int screenY) => false;
         public float GetWindowScale(nint handle) => 1f;
         public (float X, float Y) GetPrimaryWorkAreaCorner(float windowWidth, float windowHeight, float margin = 24f) => (100f, 100f);
         public bool TryRegisterHotkey(string accelerator, Action callback) => false;
