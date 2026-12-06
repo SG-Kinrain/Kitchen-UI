@@ -18,6 +18,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 
+    <!-- A clone must build without reaching nuget.org for the vulnerability feed: NU1900 (the audit source
+         could not be loaded) is a warning, not a build failure. Real advisories (NU1901-NU1904) stay errors. -->
+    <WarningsNotAsErrors>NU1900</WarningsNotAsErrors>
+
     <!-- A windowed program, published as one Native AOT executable, trimmed. Culture data stays in: the
          interface is translated at run time and reads strings from embedded JSON. -->
     <OutputType>WinExe</OutputType>

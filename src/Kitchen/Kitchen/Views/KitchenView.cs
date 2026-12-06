@@ -22,7 +22,7 @@ public sealed partial class KitchenView : Component
                 TopBar().Height(84),
                 Row(
                         Rail().Width(150),
-                        Center().Grow())
+                        Stack(Center()).Grow())
                     .Gap(14)
                     .Grow(),
                 Tray().Height(192))

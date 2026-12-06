@@ -27,11 +27,12 @@ public sealed partial class PetView : Component
     {
         _ = BreatheAsync();
         return Absolute(
-                Show(() => _state.Bubble.Length > 0, Bubble).At(46, 8),
+                Show(() => _state.Bubble.Length > 0, Bubble).At(38, 6),
                 Canvas(DrawPet)
                     .Width(148)
                     .Height(148)
                     .At(96, 146)
+                    .TestId("pet")
                     .Draggable(OnDrag, threshold: 8)
                     .OnPointerReleased(_ =>
                     {
@@ -54,7 +55,7 @@ public sealed partial class PetView : Component
             _ => Tokens.Stroke,
         };
 
-        var bubble = Stack(
+        var bubble = Column(
                 Text(() => _state.Bubble).FontSize(12).Foreground(Tokens.Ink).Wrap().MaxLines(4),
                 Show(() => _state.Running, () => Row(
                         W.Pill(I18n.T("pet.stop"), false, () => _state.Engine.Abort()),
@@ -66,7 +67,7 @@ public sealed partial class PetView : Component
             .Border(1, tint)
             .Width(248);
 
-        return Stack(bubble).Width(248);
+        return Stack(bubble).Width(264);
     }
 
     private Node KitchenWindow() =>
