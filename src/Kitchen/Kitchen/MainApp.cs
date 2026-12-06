@@ -27,13 +27,16 @@ public sealed class MainApp : App
             _state.ScreenIndex = 1;
         }
 
+        if (demo == "3")
+            _state.Engine.Start("mock.goal.poster");
+
         if (demo == "1" || demo == "2")
         {
             _state.KitchenOpen = true;
 
             // A demo state for screenshots: two cards and a read line between them.
-            CountertopCard window = _state.AddCard(CardSource.Window, "win-1", "Brutalist_Textures", "Explorer", 72, 56);
-            CountertopCard poster = _state.AddCard(CardSource.Snapshot, _state.Snapshots[2].Id, "Reference board", "link", 420, 232);
+            CountertopCard window = _state.AddCard(CardSource.Window, "win-1", "Brutalist_Textures", "Explorer", 72, 56, SnapshotKind.Image);
+            CountertopCard poster = _state.AddCard(CardSource.Snapshot, _state.Snapshots[2].Id, "Reference board", "link", 480, 264, SnapshotKind.Link);
             _state.AddEdge(window.Id, poster.Id, VerbKind.Reference);
         }
         return new Window(I18n.T("app.name"), new Size(340, 300), () => new PetView(_state))

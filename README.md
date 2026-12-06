@@ -108,11 +108,13 @@ These are known and deliberate for the first version:
   `Start`, `Steer`, `Abort` and `Fork` over its protocol.
 - **Desktop perception is stubbed.** `WindowsDesktop` returns nothing: no real window list, no screen capture, no
   image clipboard, no global hotkey. `Ctrl`+`V` works only when the kitchen window has focus.
+- **The kitchen covers the screen (maximised), not a floating window.** The fire button sits at the left of the
+  countertop bar for now; making that bar stretch across is a layout fix left for the next pass.
 - **The pet does not click through.** The transparent area of its window still takes the pointer; there is no
   `WS_EX_TRANSPARENT` yet.
 - **Ctrl + wheel** is wired on the kitchen root; a child that scrolls may swallow it.
-- **The kitchen window is a fixed 1280x820.** Sizes are measured for that surface; resizing is off until the
-  layout is made to flow.
+- **Previews are schematic.** A snapshot's picture and a window's picture are drawn by the interface from their
+  kind and colour, not captured from the screen; real thumbnails arrive with the desktop adapter.
 
 ## Licence
 

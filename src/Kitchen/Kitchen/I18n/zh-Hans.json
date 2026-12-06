@@ -9,6 +9,8 @@
   "kitchen.title": "厨房",
   "kitchen.screen.prep": "备菜台",
   "kitchen.screen.flow": "流程图",
+    "kitchen.links": "连线 {0}",
+  "kitchen.pick_second": "再点一张卡片",
   "kitchen.fire": "开火",
   "kitchen.close": "收起",
   "kitchen.empty": "从下面拖点东西上来",
@@ -52,4 +54,5 @@
   "mock.goal.poster": "照着这张海报做一版",
   "mock.goal.fix": "把这个报错修掉"
 }
+
 

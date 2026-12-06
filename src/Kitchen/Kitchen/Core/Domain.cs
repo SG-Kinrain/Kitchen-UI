@@ -92,6 +92,9 @@ public sealed class CountertopCard
 
     public string Subtitle { get; set; } = string.Empty;
 
+    /// <summary>What the preview draws.</summary>
+    public SnapshotKind Kind { get; init; } = SnapshotKind.Text;
+
     public float X { get; set; }
 
     public float Y { get; set; }
@@ -135,4 +138,15 @@ public sealed class RoundInfo
     public required string Goal { get; init; }
 
     public List<StepNode> Steps { get; } = [];
+}
+
+/// <summary>What a verb means for permission: the left rail is also the boundary of what the model may touch.</summary>
+public static class Verbs
+{
+    /// <summary>Whether a verb lets the model change the thing it points at.</summary>
+    public static bool AllowsWrite(this VerbKind verb) =>
+        verb is VerbKind.Do or VerbKind.Write or VerbKind.Edit or VerbKind.Delete;
+
+    /// <summary>Whether a verb is read-only: what a line with it points at may only be read.</summary>
+    public static bool IsReadOnly(this VerbKind verb) => !verb.AllowsWrite();
 }

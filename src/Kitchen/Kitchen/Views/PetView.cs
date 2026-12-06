@@ -77,8 +77,9 @@ public sealed partial class PetView : Component
                 Backdrop = Backdrop.Transparent,
                 Background = Tokens.Scrim,
                 TitleBar = TitleBarStyle.Custom,
-                MinSize = new Size(1280, 820),
-                MaxSize = new Size(1280, 820),
+
+                // The kitchen is a layer over the desktop, not a window in the middle of it.
+                State = WindowState.Maximized,
                 PlacementKey = "kitchen",
             },
             closed: () => _state.KitchenOpen = false);

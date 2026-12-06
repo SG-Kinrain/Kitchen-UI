@@ -9,6 +9,8 @@
   "kitchen.title": "Kitchen",
   "kitchen.screen.prep": "Prep",
   "kitchen.screen.flow": "Flow",
+    "kitchen.links": "{0} links",
+  "kitchen.pick_second": "Pick the second card",
   "kitchen.fire": "Fire",
   "kitchen.close": "Close",
   "kitchen.empty": "Drag something up here",
@@ -52,4 +54,5 @@
   "mock.goal.poster": "Make a version of this poster",
   "mock.goal.fix": "Fix this error"
 }
+
 

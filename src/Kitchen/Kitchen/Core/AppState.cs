@@ -100,7 +100,7 @@ public sealed partial class AppState : Observable
     }
 
     /// <summary>Puts a card on the countertop at a point of its working area.</summary>
-    public CountertopCard AddCard(CardSource source, string sourceId, string title, string subtitle, float x, float y)
+    public CountertopCard AddCard(CardSource source, string sourceId, string title, string subtitle, float x, float y, SnapshotKind kind = SnapshotKind.Text)
     {
         foreach (CountertopCard existing in Cards)
         {
@@ -115,6 +115,7 @@ public sealed partial class AppState : Observable
             SourceId = sourceId,
             Title = title,
             Subtitle = subtitle,
+            Kind = kind,
             X = x,
             Y = y,
         };
@@ -196,6 +197,39 @@ public sealed partial class AppState : Observable
 
     /// <summary>A fresh id for a new thing.</summary>
     public string NextId(string prefix) => prefix + "-" + (++_nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>The snapshots the tray shows under the filter picked, in the order the tray shows them.</summary>
+    /// <remarks>
+    /// The filters are about finding something again, not about hiding it: every one of them still shows the used
+    /// snapshots at the end, so the tray always answers "what did the model see".
+    /// </remarks>
+    public IReadOnlyList<SnapshotItem> VisibleSnapshots()
+    {
+        IEnumerable<SnapshotItem> items = Snapshots;
+
+        items = FilterIndex switch
+        {
+            // Round: the steps of the rounds, which is what "按轮次" means to a user looking for what happened.
+            2 => items.Where(s => s.Kind == SnapshotKind.Step),
+            // Kind: what came from outside, pictures and files, not text and steps.
+            3 => items.Where(s => s.Kind is SnapshotKind.Image or SnapshotKind.File or SnapshotKind.Link),
+            _ => items,
+        };
+
+        // Proximity: what is on the countertop right now is what the next round is nearest to.
+        if (FilterIndex == 4)
+        {
+            var onCountertop = new HashSet<string>(StringComparer.Ordinal);
+            foreach (CountertopCard card in Cards)
+                onCountertop.Add(card.SourceId);
+            return items.OrderByDescending(s => onCountertop.Contains(s.Id))
+                .ThenByDescending(s => s.At)
+                .ToList();
+        }
+
+        // Every filter keeps the used ones at the end: the tray reads as "what is left, then what went in".
+        return items.OrderBy(s => s.Used).ThenByDescending(s => s.At).ToList();
+    }
 
     private void SeedWindows()
     {

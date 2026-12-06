@@ -1,52 +1,48 @@
-using Fuju.Styling;
-using Fuju.Graphics;
 using Fuju;
+using Fuju.Graphics;
+using Fuju.Styling;
 using Kitchen.Core;
 using static Fuju.UI;
 
 namespace Kitchen.Views;
 
 /// <summary>
-/// The prep screen: cards on the countertop, lines between them, and the fire button. A card is dragged to move,
-/// clicked to end a line, and the fire button throws the whole countertop at the pet.
+/// The prep screen: the countertop, which fills the middle of the curtain, and the fire button under it. A card
+/// carries a picture of what it is; a line between two cards carries the verb that gives it meaning and permission.
 /// </summary>
 public sealed partial class PrepScreen : Component
 {
-    private const float AreaWidth = 1104f;
-    private const float AreaHeight = 484f;
-
     private readonly AppState _state;
     private readonly List<CardView> _cards = [];
 
     public PrepScreen(AppState state) => _state = state;
 
-    protected override Node Build() =>
+protected override Node Build() =>
         Column(
                 Stack(
-                        Canvas(DrawEdges).Width(AreaWidth).Height(AreaHeight),
+                        Canvas(DrawEdges).Grow(),
                         Dynamic(() =>
                         {
                             _cards.Clear();
                             foreach (CountertopCard card in _state.Cards)
                                 _cards.Add(new CardView(_state, card, _cards.Count).At(card.X, card.Y));
-                            return (Node)Absolute(_cards.Cast<Node>().ToArray())
-                                .Width(AreaWidth)
-                                .Height(AreaHeight);
-                        }).Width(AreaWidth).Height(AreaHeight),
+                            return (Node)Absolute(_cards.Cast<Node>().ToArray()).Grow();
+                        }).Grow(),
                         Show(() => _state.Cards.Count == 0, () => W.Empty(I18n.T("kitchen.empty"))))
-                    .Width(AreaWidth)
-                    .Height(AreaHeight),
+                    .Grow()
+                    .Clip(),
                 Row(
-                        Text(() => _state.Edges.Count + " links")
+                        Text(() => I18n.T("kitchen.links", _state.Edges.Count))
                             .FontSize(11)
                             .Foreground(Tokens.InkFaint),
+                        Show(() => _state.PendingFromId is not null, () => W.Pill(I18n.T("kitchen.pick_second"), false, () => _state.PendingFromId = null)),
                         Spacer(),
                         Stack(
                                 Row(
                                         Icon(FluentIcons.Fire20Filled).Width(16).Height(16).Foreground(Tokens.Ink),
                                         Text(I18n.T("kitchen.fire")).FontSize(14).FontWeight(600).Foreground(Tokens.Ink))
                                     .Gap(8))
-                            .Padding(18, 10)
+                            .Padding(20, 11)
                             .CornerRadius(Tokens.RadiusChip)
                             .Background(Tokens.Fire)
                             .Hover(s => s.Background(Tokens.Fire).Opacity(0.88f).Transition(StyleProperties.Opacity, MotionKit.Quick))
@@ -55,11 +51,12 @@ public sealed partial class PrepScreen : Component
                             .OnPointerPressed(_ => Fire())
                             .ToolTip(I18n.T("kitchen.fire"))
                             .TabStop(true))
-                    .Height(48)
+                    .Height(52)
+                    .AlignSelf(Align.Stretch)
                     .AlignItems(Align.Center))
-            .Width(AreaWidth)
-            .Gap(8)
-            .AlignItems(Align.Stretch);
+            .Gap(10)
+            .AlignItems(Align.Stretch)
+            .Grow();
 
     private void Fire()
     {
@@ -93,8 +90,8 @@ public sealed partial class PrepScreen : Component
             if (from is null || to is null)
                 continue;
 
-            var a = new Point(from.X + (Tokens.CardWidth / 2f), from.Y + (Tokens.CardHeight / 2f));
-            var b = new Point(to.X + (Tokens.CardWidth / 2f), to.Y + (Tokens.CardHeight / 2f));
+            var a = new Point(from.X + (CardView.Width / 2f), from.Y + (CardView.Height / 2f));
+            var b = new Point(to.X + (CardView.Width / 2f), to.Y + (CardView.Height / 2f));
             float dx = Math.Abs(b.X - a.X) * 0.5f + 40f;
 
             var path = canvas.NewPath();
@@ -109,6 +106,7 @@ public sealed partial class PrepScreen : Component
                 _ => Tokens.Fire,
             };
             canvas.StrokePath(path, color, 2f, StrokeJoin.Round, StrokeCap.Round);
+            canvas.FillCircle(new Point(a.X, a.Y), 3f, color);
             canvas.FillCircle(new Point(b.X, b.Y), 3f, color);
         }
     }
@@ -125,9 +123,18 @@ public sealed partial class PrepScreen : Component
     }
 }
 
-/// <summary>A card on the countertop: drag to move, click to end a line, fly away when the kitchen fires.</summary>
+/// <summary>
+/// A card on the countertop: a picture of the thing, its name, and what kind of thing it is. Drag to move, click to
+/// end a line, and it flies at the pet when the kitchen fires.
+/// </summary>
 public sealed partial class CardView : Component
 {
+    /// <summary>The card's width, which the lines between cards also use.</summary>
+    public const float Width = 188f;
+
+    /// <summary>The card's height.</summary>
+    public const float Height = 158f;
+
     private readonly AppState _state;
     private readonly CountertopCard _card;
     private readonly int _index;
@@ -136,6 +143,8 @@ public sealed partial class CardView : Component
     private readonly Fuju.Animation.Animated<float> _lift = Fuju.Animation.Animated.Create(1f);
     private readonly Fuju.Animation.Animated<float> _fade = Fuju.Animation.Animated.Create(1f);
     private bool _dragged;
+    private float _baseX;
+    private float _baseY;
 
     public CardView(AppState state, CountertopCard card, int index)
     {
@@ -144,23 +153,27 @@ public sealed partial class CardView : Component
         _index = index;
     }
 
-    protected override Node Build() =>
+protected override Node Build() =>
         Column(
+                Stack(Canvas(c => Thumbnails.Paint(c, _card.Kind, _card.Title, Thumbnails.TintFor(_card.Id + _card.Title)))
+                        .Width(Width - 16)
+                        .Height(86))
+                    .CornerRadius(8)
+                    .Clip(),
                 Row(
-                        Icon(IconOf(_card.Source)).Width(13).Height(13).Foreground(Tokens.InkMuted),
+                        Icon(IconOf(_card.Source)).Width(12).Height(12).Foreground(Tokens.InkMuted),
+                        Text(_card.Title).FontSize(12).FontWeight(600).Foreground(Tokens.Ink).MaxLines(1),
                         Spacer(),
-                        Text(_card.SourceId).FontSize(9).Foreground(Tokens.InkFaint))
-                    .Gap(6),
-                Text(_card.Title).FontSize(12).FontWeight(600).Foreground(Tokens.Ink).Wrap().MaxLines(2),
-                Text(_card.Subtitle).FontSize(10).Foreground(Tokens.InkMuted).MaxLines(1))
-            .Width(Tokens.CardWidth)
-            .Height(Tokens.CardHeight)
-            .Padding(10)
-            .Gap(4)
+                        Text(_card.Subtitle).FontSize(9).Foreground(Tokens.InkFaint).MaxLines(1))
+                    .Gap(6))
+            .Width(Width)
+            .Height(Height)
+            .Padding(8)
+            .Gap(6)
             .CornerRadius(Tokens.RadiusCard)
             .Background(Tokens.PanelRaised)
             .Border(1, Tokens.Stroke)
-            .Style(() => new Fuju.Styling.Style()
+            .Style(() => new Style()
                 .Translate(_dx.Value, _dy.Value)
                 .Scale(_lift.Value)
                 .Opacity(_fade.Value)
@@ -204,19 +217,13 @@ public sealed partial class CardView : Component
         }
     }
 
-    private float _baseX;
-    private float _baseY;
-
     /// <summary>Throws the card toward the pet with a stagger, then fades it.</summary>
     public async Task FlyAwayAsync(int index)
     {
         await Task.Delay(TimeSpan.FromMilliseconds(index * 46), Unmounted);
         _ = _lift.AnimateTo(1.12f, MotionKit.Pop);
         _ = _fade.AnimateTo(0f, MotionKit.Leave);
-        await _dx.AnimateTo(420f + index * 26f, MotionKit.Pop);
+        await _dx.AnimateTo(420f + (index * 26f), MotionKit.Pop);
         await _dy.AnimateTo(260f, MotionKit.Pop);
     }
 }
-
-
-

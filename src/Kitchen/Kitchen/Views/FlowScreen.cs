@@ -63,8 +63,8 @@ public sealed partial class FlowScreen : Component
                     .Gap(2)
                     .Grow(),
                 Row(
-                        W.IconButton(FluentIcons.ArrowUpRight20Regular, I18n.T("flow.send_back"), () => SendBack(step)),
-                        W.IconButton(FluentIcons.ArrowSplit20Regular, I18n.T("flow.fork"), () => _state.Engine.Fork(step)))
+                        W.IconButton(FluentIcons.ArrowUpRight20Regular, I18n.T("flow.send_back"), () => SendBack(step)).TestId("send-" + step.Id),
+                        W.IconButton(FluentIcons.ArrowSplit20Regular, I18n.T("flow.fork"), () => _state.Engine.Fork(step)).TestId("fork-" + step.Id))
                     .Gap(2))
             .Gap(10)
             .Padding(10, 8)
