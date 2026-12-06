@@ -38,7 +38,7 @@ public sealed partial class FlowScreen : Component
         return Column(
                 Row(
                         W.Dot(round.Index % 2 == 0 ? Tokens.Blue : Tokens.Violet, 8),
-                        Text("Round " + round.Index.ToString(CultureInfo.InvariantCulture)).FontSize(11).FontWeight(600).Foreground(Tokens.InkMuted),
+                        Text(I18n.T("common.round", round.Index)).FontSize(11).FontWeight(600).Foreground(Tokens.InkMuted),
                         Text(round.Goal).FontSize(11).Foreground(Tokens.InkFaint).MaxLines(1))
                     .Gap(8),
                 Column(round.Steps.Select(s => (Node)StepRow(s)).ToArray()).Gap(6))
@@ -77,7 +77,7 @@ public sealed partial class FlowScreen : Component
     {
         _state.AddSnapshot(SnapshotKind.Step, step.Title, step.Detail);
         int index = _state.Cards.Count;
-        _state.AddCard(CardSource.Step, step.Id, step.Title, "round " + step.Round.ToString(CultureInfo.InvariantCulture), 48f + (index % 4) * 190f, 40f + (index / 4) * 122f);
+        _state.AddCard(CardSource.Step, step.Id, step.Title, I18n.T("common.round", step.Round), 48f + (index % 4) * 190f, 40f + (index / 4) * 122f);
         _state.ScreenIndex = 0;
     }
 }

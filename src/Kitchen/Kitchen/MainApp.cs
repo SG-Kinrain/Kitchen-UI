@@ -1,6 +1,8 @@
 using Fuju;
+using Fuju.Imaging;
 using Kitchen.Core;
 using Kitchen.Views;
+using static Fuju.UI;
 
 namespace Kitchen;
 
@@ -9,6 +11,27 @@ namespace Kitchen;
 public sealed class MainApp : App
 {
     private readonly AppState _state = new();
+    private TrayIcon? _tray;
+
+    /// <summary>
+    /// The tray icon: the application keeps running with its pet on the desktop, and comes back from here.
+    /// </summary>
+    protected override void OnStarted()
+    {
+        _tray = new TrayIcon
+        {
+            Icon = ImageSource.File("Assets/icon.png"),
+            ToolTip = I18n.T("app.name"),
+            Menu =
+            [
+                MenuFlyoutItem(I18n.T("tray.open_kitchen"), () => _state.KitchenOpen = true),
+                MenuFlyoutSeparator(),
+                MenuFlyoutItem(I18n.T("tray.quit"), () => App.Current.Quit()),
+            ],
+            Activated = () => _state.KitchenOpen = true,
+            KeepsApplicationRunning = true,
+        };
+    }
 
     /// <inheritdoc/>
     protected override Window MainWindow()

@@ -70,7 +70,7 @@ public sealed class MockEngine
     private void AddStepCard(StepNode step)
     {
         _state.AddSnapshot(SnapshotKind.Step, step.Title, step.Detail);
-        _state.AddCard(CardSource.Step, step.Id, step.Title, "round " + step.Round.ToString(CultureInfo.InvariantCulture), 320, 160);
+        _state.AddCard(CardSource.Step, step.Id, step.Title, I18n.T("common.round", step.Round), 320, 160);
     }
 
     private async Task RunAsync(string goalKey, CancellationToken token)

@@ -35,7 +35,11 @@
     <FujuIcon>Assets/icon.png</FujuIcon>
   </PropertyGroup>
 
-    <!-- The official Fluent icon set, so no glyph is ever drawn as text. -->
+    <ItemGroup>
+    <Content Include="Assets\icon.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The official Fluent icon set, so no glyph is ever drawn as text. -->
   <ItemGroup>
     <PackageReference Include="Fuju.Icons.Fluent" Version="0.1.0-preview.11" />
   </ItemGroup>

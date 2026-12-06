@@ -10,6 +10,7 @@ public static class Tokens
 {
     // ---- Surfaces ----
     public static readonly Color Scrim = Color.Argb(0xB8100E10);          // the curtain behind the kitchen
+    public static readonly Color Veil = Color.Argb(0x8C141216);           // the curtain's own wash, over the blurred desktop
     public static readonly Color Panel = Color.Argb(0xF01A181B);          // a panel on the countertop
     public static readonly Color PanelRaised = Color.Argb(0xF5242124);    // a card lifted above the panel
     public static readonly Color Stroke = Color.Argb(0x2EFFFFFF);         // hairlines

@@ -17,8 +17,10 @@ public sealed partial class KitchenView : Component
 
     public KitchenView(AppState state) => _state = state;
 
-    protected override Node Build() =>
-        Column(
+    protected override Node Build()
+    {
+        _ = BlurAsync();
+        return Column(
                 TopBar().Height(84),
                 Row(
                         Rail().Width(150),
@@ -28,8 +30,24 @@ public sealed partial class KitchenView : Component
                 Tray().Height(192))
             .Gap(14)
             .Padding(18)
-            .Background(Tokens.Scrim)
+            .Background(Tokens.Veil)
             .OnScroll(OnScroll, first: true);
+    }
+
+    /// <summary>
+    /// Asks the system for the blur behind the curtain once the window exists: the desktop shows through, blurred
+    /// and tinted, which is what makes the kitchen a layer over the desktop rather than an opaque window.
+    /// </summary>
+    private async Task BlurAsync()
+    {
+        await Task.Delay(120, Unmounted);
+        if (AppWindow.Of(this)?.NativeHandle is { } handle && handle != 0)
+        {
+            bool ok = Platform.WindowsDesktop.Instance.TryEnableBlur(handle, 0x99_1B_18_1A);
+            if (Environment.GetEnvironmentVariable("KITCHEN_UI_DEMO") is not null)
+                System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "blur.txt"), ok ? "blur ok" : "blur refused");
+        }
+    }
 
     private Node Center() =>
         Dynamic(() => (Node)(_state.ScreenIndex == 0
@@ -123,7 +141,7 @@ public sealed partial class KitchenView : Component
             .Transition(StyleProperties.Background, MotionKit.Quick)
             .TestId("verb-" + verb.ToString().ToLowerInvariant())
             .OnPointerPressed(_ => _state.PickVerb(verb))
-            .ToolTip(I18n.T("verbs." + verb.ToString().ToLowerInvariant()) + (verb.IsReadOnly() ? " · read-only" : string.Empty))
+            .ToolTip(I18n.T("verbs." + verb.ToString().ToLowerInvariant()) + (verb.IsReadOnly() ? " · " + I18n.T("verb.readonly") : string.Empty))
             .TabStop(true);
     }
 
@@ -205,7 +223,7 @@ public sealed partial class KitchenView : Component
         int index = _state.Cards.Count;
         float x = 72f + (index % 4) * 210f;
         float y = 56f + (index / 4) * 186f;
-        _state.AddCard(CardSource.Snapshot, snapshot.Id, snapshot.Title, snapshot.Kind.ToString().ToLowerInvariant(), x, y, snapshot.Kind);
+        _state.AddCard(CardSource.Snapshot, snapshot.Id, snapshot.Title, I18n.T("kind." + snapshot.Kind.ToString().ToLowerInvariant()), x, y, snapshot.Kind);
     }
 
     private void OnScroll(ScrollEventArgs e)

@@ -1,4 +1,6 @@
 {
+    "tray.open_kitchen": "Open the kitchen",
+  "tray.quit": "Quit",
   "app.name": "Kitchen",
     "pets.kitchen": "Kitchen",
   "pet.idle": "Idle",
@@ -14,6 +16,13 @@
   "kitchen.fire": "Fire",
   "kitchen.close": "Close",
   "kitchen.empty": "Drag something up here",
+    "common.round": "Round {0}",
+  "verb.readonly": "read-only",
+  "kind.image": "image",
+  "kind.text": "text",
+  "kind.file": "file",
+  "kind.link": "link",
+  "kind.step": "step",
   "verbs.do": "Do",
   "verbs.write": "Write",
   "verbs.read": "Read",
@@ -54,5 +63,7 @@
   "mock.goal.poster": "Make a version of this poster",
   "mock.goal.fix": "Fix this error"
 }
+
+
 
 

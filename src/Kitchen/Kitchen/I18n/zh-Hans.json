@@ -1,4 +1,6 @@
 {
+    "tray.open_kitchen": "打厨房",
+  "tray.quit": "退出",
   "app.name": "厨房",
     "pets.kitchen": "厨房",
   "pet.idle": "空闲",
@@ -14,6 +16,13 @@
   "kitchen.fire": "开火",
   "kitchen.close": "收起",
   "kitchen.empty": "从下面拖点东西上来",
+    "common.round": "第 {0} 轮",
+  "verb.readonly": "只读",
+  "kind.image": "图片",
+  "kind.text": "文本",
+  "kind.file": "文件",
+  "kind.link": "链接",
+  "kind.step": "步骤",
   "verbs.do": "做",
   "verbs.write": "写",
   "verbs.read": "查",
@@ -54,5 +63,7 @@
   "mock.goal.poster": "照着这张海报做一版",
   "mock.goal.fix": "把这个报错修掉"
 }
+
+
 
 

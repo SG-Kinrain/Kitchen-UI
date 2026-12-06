@@ -76,7 +76,7 @@ public sealed partial class PetView : Component
             new Window(I18n.T("kitchen.title"), new Size(1280, 820), () => new KitchenView(_state))
             {
                 Backdrop = Backdrop.Transparent,
-                Background = Tokens.Scrim,
+                Background = Color.Transparent,
                 TitleBar = TitleBarStyle.Custom,
 
                 // The kitchen is a layer over the desktop, not a window in the middle of it.
