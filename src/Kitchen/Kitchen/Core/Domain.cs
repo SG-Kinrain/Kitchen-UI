@@ -1,3 +1,6 @@
+using Fuju;
+using Fuju.Imaging;
+
 namespace Kitchen.Core;
 
 /// <summary>What a snapshot came from.</summary>
@@ -62,9 +65,12 @@ public sealed class SnapshotItem
 
     /// <summary>Whether the model has seen it; a used snapshot sinks to the end of the tray.</summary>
     public bool Used { get; set; }
+
+    /// <summary>Optional real raster preview (e.g. clipboard bitmap or dropped image file).</summary>
+    public ImageSource? PreviewImage { get; set; }
 }
 
-/// <summary>A window the machine has open (real ones arrive with the desktop adapter).</summary>
+/// <summary>A window the machine has open (populated by <see cref="Platform.IDesktopAdapter"/>).</summary>
 public sealed class WindowItem
 {
     public required string Id { get; init; }
@@ -76,6 +82,11 @@ public sealed class WindowItem
     public string Target { get; init; } = string.Empty;
 
     public bool WasActive { get; init; }
+
+    public nint Handle { get; init; }
+
+    /// <summary>Optional live thumbnail captured from the OS window.</summary>
+    public ImageSource? PreviewImage { get; set; }
 }
 
 /// <summary>A card on the countertop, placed at a coordinate of the working area.</summary>
@@ -92,8 +103,11 @@ public sealed class CountertopCard
 
     public string Subtitle { get; set; } = string.Empty;
 
-    /// <summary>What the preview draws.</summary>
+    /// <summary>What the schematic preview draws when no live image is attached.</summary>
     public SnapshotKind Kind { get; init; } = SnapshotKind.Text;
+
+    /// <summary>Optional live preview carried over from the window or snapshot.</summary>
+    public ImageSource? PreviewImage { get; set; }
 
     public float X { get; set; }
 
@@ -143,10 +157,44 @@ public sealed class RoundInfo
 /// <summary>What a verb means for permission: the left rail is also the boundary of what the model may touch.</summary>
 public static class Verbs
 {
+    /// <summary>Every preset verb on the rail, in display order.</summary>
+    public static readonly VerbKind[] All =
+    [
+        VerbKind.Do,
+        VerbKind.Write,
+        VerbKind.Read,
+        VerbKind.Edit,
+        VerbKind.Delete,
+        VerbKind.Reference,
+        VerbKind.Fork,
+    ];
+
     /// <summary>Whether a verb lets the model change the thing it points at.</summary>
     public static bool AllowsWrite(this VerbKind verb) =>
         verb is VerbKind.Do or VerbKind.Write or VerbKind.Edit or VerbKind.Delete;
 
     /// <summary>Whether a verb is read-only: what a line with it points at may only be read.</summary>
     public static bool IsReadOnly(this VerbKind verb) => !verb.AllowsWrite();
+
+    /// <summary>The accent colour representing this verb's permission class.</summary>
+    public static Color AccentColor(this VerbKind verb) => verb switch
+    {
+        VerbKind.Read or VerbKind.Reference => Tokens.Blue,
+        VerbKind.Delete => Tokens.Red,
+        VerbKind.Fork => Tokens.Violet,
+        _ => Tokens.Fire,
+    };
+
+    /// <summary>The Fluent icon for this verb.</summary>
+    public static VectorPath IconPath(this VerbKind verb) => verb switch
+    {
+        VerbKind.Do => FluentIcons.Play20Regular,
+        VerbKind.Write => FluentIcons.Pen20Regular,
+        VerbKind.Read => FluentIcons.Search20Regular,
+        VerbKind.Edit => FluentIcons.Edit20Regular,
+        VerbKind.Delete => FluentIcons.Delete20Regular,
+        VerbKind.Reference => FluentIcons.BookOpen20Regular,
+        VerbKind.Fork => FluentIcons.ArrowSplit20Regular,
+        _ => FluentIcons.Sparkle20Regular,
+    };
 }

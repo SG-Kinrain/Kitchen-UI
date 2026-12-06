@@ -1,6 +1,7 @@
 # Build output
 bin/
 obj/
+TestResults/
 *.user
 *.suo
 .vs/
@@ -20,6 +21,8 @@ docs/
 SPEC.md
 conversation.txt
 .dsh-meow/
+AGENT.md
+rules/
 
 # OS noise
 Thumbs.db

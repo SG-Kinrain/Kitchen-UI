@@ -1,121 +1,104 @@
 # Kitchen-UI
 
-A desktop agent shell that is not a chat window.
+A desktop agent shell built as a **new interaction language**, not another chat window.
 
-The usual coding agent gives you a text box and hides its work. This is the opposite: a **pet** that sits on the
-desktop, and a **kitchen** you pull down when you have something to say. You collect what the machine already has —
-screenshots, files, windows that are open — onto a countertop, wire them together with **verbs** (`do`, `write`,
-`read`, `edit`, `delete`, `reference`, `fork`), and fire. While it runs, the pet says what it is doing, a traffic
-light slows it down when it starts drifting, and a flow screen shows every step it took — each one a thing you can
-send back to the countertop and ask about, or fork from.
+Instead of a permanent text box and a Markdown scrollback, Kitchen-UI pairs a **desktop pet** with a **full-screen frosted kitchen curtain**:
 
-The verb on a line is also the permission: `read` and `reference` are read-only, and only what a writing verb points
-at may be modified.
+- **Desktop Pet (ambient & running)**: Frameless, always-on-top, transparent with dynamic pointer click-through outside the pet & bubble. Drag to reposition; drop files/links/text or press `Ctrl+V` to capture snapshots; watch live status bubbles with inline **Stop / Steer / Allow** and a **3-second yellow traffic-light buffer** when a run drifts out of scope. Keeps running in the system tray even when the curtain is closed.
+- **Kitchen Curtain (Screen 1 — Prep Countertop)**: Full-screen Acrylic-blurred overlay over the desktop. Top bar shows **live desktop windows with real thumbnails**; bottom drawer holds collected snapshots with 5 filters (`All / Time / Round / Kind / Near`) where fed items stay visible and sink to the end as *In context*; left rail provides verbs (`Do / Write / Read / Edit / Delete / Reference / Fork`) that act as both **semantic links and read/write permission boundaries**; firing launches cards in a staggered spring arc toward the pet before the curtain lifts.
+- **Kitchen Curtain (Screen 2 — Execution Flow)**: Switch anytime with `Ctrl + Mouse Wheel` (or `Ctrl+1` / `Ctrl+2`, or the top-right screen dots). Every execution step is also a snapshot node that can be sent back to the countertop or forked into a new branch.
 
-## Status
-
-First version, running on Windows. The shell, the interaction language and a mock controller are real; the agent
-controller (`tcode-headless`), desktop perception (real windows, screen capture, image clipboard, global hotkeys) and
-the desktop pet's click-through are **not wired in yet**. See [What is not done](#what-is-not-done).
+---
 
 ## Requirements
 
-- **Windows 11** (x64, a processor with AVX2 — anything from about 2015 on).
-- **.NET SDK 11.0.100** — the version is pinned in `src/Kitchen/global.json`. `winget install Microsoft.DotNet.SDK.11`
-  or the installer from <https://dot.net>.
-- No Rust, no C++ toolchain: Fuju's native code ships prebuilt in its NuGet package.
+- **Windows 11** (x64 with AVX2).
+- **.NET SDK 11.0.100** (pinned in `src/Kitchen/global.json`). Install via `winget install Microsoft.DotNet.SDK.11` or <https://dot.net>.
+- **No Rust or C++ toolchain required**: Fuju's native library ships prebuilt inside its NuGet package (`Fuju.Native.win-x64`).
 
-## Build and run
+## Build and Run
 
 ```powershell
 cd src/Kitchen
 dotnet run --project Kitchen/Kitchen.csproj
 ```
 
-The pet appears near the bottom right of the screen. Click it to pull the kitchen down; click it again (or the
-close button in the kitchen) to put it away. `Ctrl` + mouse wheel flips between the prep screen and the flow
-screen.
-
-Set `KITCHEN_UI_DEMO=1` before starting to open the kitchen immediately, which is what the screenshots in the
-issue tracker use.
+If `.NET 11` is installed in a user-local directory such as `%USERPROFILE%\.dotnet`, set `DOTNET_ROOT` (or run through that `dotnet.exe`):
 
 ```powershell
-$env:KITCHEN_UI_DEMO = "1"
-dotnet run --project Kitchen/Kitchen.csproj
+$env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
+& "$env:USERPROFILE\.dotnet\dotnet.exe" run --project src/Kitchen/Kitchen/Kitchen.csproj
 ```
 
-Tests:
+### Demo Modes & Language
+
+- `KITCHEN_UI_DEMO=1` — Open the full-screen Prep Countertop immediately with two linked cards.
+- `KITCHEN_UI_DEMO=2` — Open the Execution Flow screen with a seeded round (including a yellow-light step).
+- `KITCHEN_UI_DEMO=3` — Start a mock round immediately to preview the pet's live bubble and 3-second yellow buffer.
+- `KITCHEN_UI_LANG=en` or `zh-Hans` — Start in English or Simplified Chinese (can also be switched live via the top-bar language icon or tray menu).
+
+### Run Tests
 
 ```powershell
 cd src/Kitchen
 dotnet test
 ```
 
-## How it is built
+## Shortcuts & Interactions
+
+| Action | Gesture / Key |
+| --- | --- |
+| Open / close Kitchen curtain (draft preserved) | Click pet / Click tray icon / `Esc` |
+| Switch Prep ↔ Flow screen | `Ctrl + Mouse Wheel` / `Ctrl+1` / `Ctrl+2` / Top-right dots |
+| Capture clipboard (image, files, URL, text) as snapshot | `Ctrl+V` (on pet or kitchen) / Paste button |
+| Capture files / text / links by drag | Drag & drop onto pet or kitchen curtain |
+| Link two cards with a verb | Pick a verb on the left rail, click source card, then target card (`Esc` cancels) |
+| Remove a card | Hover close icon on card, or focus card + `Delete` / `Backspace` |
+| Fire from the short intent field | `Ctrl + Enter` or click **Fire** |
+
+## Architecture
 
 ```
 src/Kitchen/
+  global.json                  pinned .NET 11.0.100 + Fuju.Sdk 0.1.0-preview.11
+  Kitchen.slnx
   Kitchen/
-    MainApp.cs          the application: one pet window, and the kitchen window it opens
+    MainApp.cs                 application entry, tray icon, initial work-area pet placement
     Core/
-      Domain.cs         snapshots, cards, verbs, edges, steps, rounds
-      AppState.cs       everything the two windows share
-      MockEngine.cs     the stand-in controller: a scripted round with a yellow light
-      MotionKit.cs      the motion vocabulary — nothing linear, springs where it follows the pointer
-      Tokens.cs         palette and measures
-      I18n.cs           every string, loaded from I18n/*.json
+      Domain.cs                SnapshotItem, WindowItem, CountertopCard, VerbEdge, StepNode, Verbs
+      AppState.cs              reactive shared state across pet & kitchen windows
+      MockEngine.cs            scripted controller stand-in (ready to swap for tcode-headless)
+      MotionKit.cs             eased cubic-bezier & spring vocabulary (no linear animations)
+      Tokens.cs                4-tier dark glass surface tokens & semantic accents
+      I18n.cs                  Signal-backed runtime i18n loader (zero hardcoded UI strings)
     I18n/
-      zh-Hans.json      the strings, one file per culture; adding a language is adding a file
-      en.json
+      zh-Hans.json             Simplified Chinese strings (embedded resource)
+      en.json                  English strings (embedded resource)
     Platform/
-      IDesktopAdapter.cs  the boundary to the operating system — the only place that may call Win32
+      IDesktopAdapter.cs       OS boundary (WindowsDesktop: Acrylic blur, click-through, frameless
+                               overlay, PrintWindow live thumbnails, multi-format clipboard)
     Views/
-      PetView.cs        the pet: breathing body, traffic ring, bubble, drag, click
-      KitchenView.cs    the curtain: window strip, verb rail, tray
-      PrepScreen.cs     the countertop: cards, bezier lines, fire
-      FlowScreen.cs     the flow: every step, send back, fork
-      Widgets.cs        pills, icon buttons, dots
-  Kitchen.Tests/        tests that mount views without a window (Fuju.Testing)
+      PetView.cs               frameless pet, breathing + spring hop, traffic ring, Steer bubble
+      KitchenView.cs           full-screen frosted curtain, live window bar, verb rail, snapshot tray
+      PrepScreen.cs            dot-grid countertop, glowing bezier links, card fly-away animation
+      FlowScreen.cs            execution timeline, send-back & fork actions
+      Thumbnails.cs            schematic previews used as fallback when no live raster is present
+      Widgets.cs               reusable hover/pressed/focus-visible pills & Fluent icon buttons
+  Kitchen.Tests/               20 headless UI & state tests powered by Fuju.Testing
 ```
 
-### The boundary that keeps it portable
+## Design Guarantees
 
-No view, no state and no controller may call Win32, UI Automation, the clipboard or a hotkey API directly. Everything
-of that kind goes through `IDesktopAdapter`, implemented today by `WindowsDesktop` (which returns `false` for what it
-does not do yet). That is what keeps a Linux or macOS port a matter of writing one adapter instead of rewriting the
-interface — and it is why the shell is not full of `#if WINDOWS`.
+- **Zero linear motion**: Every transition and animation uses eased cubic-bezier curves or damped springs (`MotionKit`).
+- **Icon-first, tooltip-explained**: Controls use `Fuju.Icons.Fluent` (MIT), never raw text glyphs or emoji.
+- **Full i18n**: All visible copy comes from embedded `I18n/*.json` resources and updates live when toggled.
+- **Portable OS boundary**: All Win32 interop stays inside `Platform/IDesktopAdapter.cs`; views and state remain cross-platform C#.
 
-### Motion
+## Next Phase (Not Wired Yet)
 
-All motion eases: `MotionKit` holds the curves (ease-out for arrivals, ease-in for departures, a symmetric curve for
-things travelling between two places) and the springs. Nothing is linear. Durations stay between 140 and 380 ms.
+- Replace `MockEngine` with a real `tcode-headless` adapter for live CLI/ACP agents (Claude Code, Codex, DeepSeek Harness, etc.), real per-turn diffs, approvals, and file-level rewind/fork.
+- Add global OS hotkey registration and custom user-supplied pixel-art pet sprites.
 
-### Text
-
-No string is written in a view. `I18n.T("key")` reads `I18n/<culture>.json` from the assembly, falls back to
-`zh-Hans`, and then to the key. The interface follows the system language, and adding a language is adding a file.
-
-### Icons
-
-Icons come from `Fuju.Icons.Fluent` (Fluent UI System Icons, MIT). No icon is ever drawn as text or an emoji; the
-meaning is a tooltip.
-
-## What is not done
-
-These are known and deliberate for the first version:
-
-- **The controller is mocked.** `MockEngine` plays a fixed round. Wiring `tcode-headless` in means implementing
-  `Start`, `Steer`, `Abort` and `Fork` over its protocol.
-- **Desktop perception is stubbed.** `WindowsDesktop` returns nothing: no real window list, no screen capture, no
-  image clipboard, no global hotkey. `Ctrl`+`V` works only when the kitchen window has focus.
-- **The kitchen covers the screen (maximised), not a floating window.** The fire button sits at the left of the
-  countertop bar for now; making that bar stretch across is a layout fix left for the next pass.
-- **The pet does not click through.** The transparent area of its window still takes the pointer; there is no
-  `WS_EX_TRANSPARENT` yet.
-- **Ctrl + wheel** is wired on the kitchen root; a child that scrolls may swallow it.
-- **Previews are schematic.** A snapshot's picture and a window's picture are drawn by the interface from their
-  kind and colour, not captured from the screen; real thumbnails arrive with the desktop adapter.
-
-## Licence
+## License
 
 MIT. See [LICENSE](LICENSE).

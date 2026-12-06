@@ -21,10 +21,16 @@ public sealed class MockEngine
     /// <summary>Starts a round for a goal key from the string table.</summary>
     public void Start(string goalKey)
     {
+        StartCustom(I18n.T(goalKey));
+    }
+
+    /// <summary>Starts a round with an explicit human-readable goal line.</summary>
+    public void StartCustom(string goalText)
+    {
         Abort();
         var cts = new CancellationTokenSource();
         _cts = cts;
-        _ = RunAsync(goalKey, cts.Token);
+        _ = RunAsync(goalText, cts.Token);
     }
 
     /// <summary>Stops the round where it is.</summary>
@@ -73,9 +79,8 @@ public sealed class MockEngine
         _state.AddCard(CardSource.Step, step.Id, step.Title, I18n.T("common.round", step.Round), 320, 160);
     }
 
-    private async Task RunAsync(string goalKey, CancellationToken token)
+    private async Task RunAsync(string goal, CancellationToken token)
     {
-        string goal = I18n.T(goalKey);
         _state.Goal = goal;
         _state.Running = true;
         _state.Traffic = TrafficLight.Green;
@@ -94,12 +99,12 @@ public sealed class MockEngine
             await EmitAsync(round, I18n.T("step.read", "brutalist/tex_04.png"), "image", token, 700);
 
             // The yellow light: the run is about to touch something outside the goal.
-            StepNode? yellow = await EmitAsync(round, I18n.T("traffic.yellow"), "scope-drift", token, 300);
+            StepNode? yellow = await EmitAsync(round, I18n.T("step.drift"), I18n.T("traffic.yellow"), token, 300);
             if (yellow is null)
                 return;
             yellow.Pacing = TrafficLight.Yellow;
             _state.Traffic = TrafficLight.Yellow;
-            _state.Bubble = I18n.T("bubble.blocker", I18n.T("traffic.yellow"));
+            _state.Bubble = I18n.T("bubble.blocker", I18n.T("step.drift"));
             if (!await CountdownAsync(token))
                 return;
 

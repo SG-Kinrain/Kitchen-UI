@@ -24,11 +24,21 @@ public sealed class MainApp : App
             ToolTip = I18n.T("app.name"),
             Menu =
             [
-                MenuFlyoutItem(I18n.T("tray.open_kitchen"), () => _state.KitchenOpen = true),
+                MenuFlyoutItem(I18n.T("tray.open_kitchen"), () =>
+                {
+                    _state.RefreshDesktopWindows(includeThumbnails: true);
+                    _state.KitchenOpen = true;
+                }),
+                MenuFlyoutItem(I18n.T("tray.refresh_windows"), () => _state.RefreshDesktopWindows(includeThumbnails: true)),
+                MenuFlyoutItem(I18n.T("tray.toggle_lang"), () => I18n.Toggle()),
                 MenuFlyoutSeparator(),
                 MenuFlyoutItem(I18n.T("tray.quit"), () => App.Current.Quit()),
             ],
-            Activated = () => _state.KitchenOpen = true,
+            Activated = () =>
+            {
+                _state.RefreshDesktopWindows(includeThumbnails: true);
+                _state.KitchenOpen = !_state.KitchenOpen;
+            },
             KeepsApplicationRunning = true,
         };
     }
@@ -38,14 +48,17 @@ public sealed class MainApp : App
     {
         I18n.Use(I18n.Culture);
         string demo = Environment.GetEnvironmentVariable("KITCHEN_UI_DEMO") ?? string.Empty;
+        if (demo.Length == 0)
+            _state.RefreshDesktopWindows(includeThumbnails: true);
+
         if (demo == "2")
         {
             _state.KitchenOpen = true;
             var round = new RoundInfo { Index = 1, Goal = I18n.T("mock.goal.tidy") };
-            round.Steps.Add(new StepNode { Id = "s1", Round = 1, Title = "Thought about it", Detail = "planner", Status = StepStatus.Done });
-            round.Steps.Add(new StepNode { Id = "s2", Round = 1, Title = "Scanned 142 folders, 3 hits", Detail = @"D:\assets\brutalist", Status = StepStatus.Done });
-            round.Steps.Add(new StepNode { Id = "s3", Round = 1, Title = "Edited poster.psd", Detail = "diff +1 -1", Status = StepStatus.Done });
-            round.Steps.Add(new StepNode { Id = "s4", Round = 1, Title = "Drifting", Detail = "scope-drift", Status = StepStatus.Blocked, Pacing = TrafficLight.Yellow });
+            round.Steps.Add(new StepNode { Id = "s1", Round = 1, Title = I18n.T("step.think"), Detail = "planner", Status = StepStatus.Done });
+            round.Steps.Add(new StepNode { Id = "s2", Round = 1, Title = I18n.T("step.scan", 142, 3), Detail = @"D:\assets\brutalist", Status = StepStatus.Done });
+            round.Steps.Add(new StepNode { Id = "s3", Round = 1, Title = I18n.T("step.edit", "poster.psd"), Detail = "diff +1 -1", Status = StepStatus.Done });
+            round.Steps.Add(new StepNode { Id = "s4", Round = 1, Title = I18n.T("step.drift"), Detail = I18n.T("traffic.yellow"), Status = StepStatus.Blocked, Pacing = TrafficLight.Yellow });
             _state.Rounds.Add(round);
             _state.ScreenIndex = 1;
         }
@@ -56,22 +69,27 @@ public sealed class MainApp : App
         if (demo == "1" || demo == "2")
         {
             _state.KitchenOpen = true;
+            _state.RefreshDesktopWindows(includeThumbnails: true);
 
-            // A demo state for screenshots: two cards and a read line between them.
-            CountertopCard window = _state.AddCard(CardSource.Window, "win-1", "Brutalist_Textures", "Explorer", 72, 56, SnapshotKind.Image);
-            CountertopCard poster = _state.AddCard(CardSource.Snapshot, _state.Snapshots[2].Id, "Reference board", "link", 480, 264, SnapshotKind.Link);
+            // Seed two cards + a read-only reference line for screenshots.
+            WindowItem firstWin = _state.Windows[0];
+            SnapshotItem linkSnap = _state.Snapshots.FirstOrDefault(s => s.Kind == SnapshotKind.Link) ?? _state.Snapshots[0];
+            CountertopCard window = _state.AddCard(CardSource.Window, firstWin.Id, firstWin.Title, firstWin.App, 80, 64, SnapshotKind.Image, firstWin.PreviewImage);
+            CountertopCard poster = _state.AddCard(CardSource.Snapshot, linkSnap.Id, linkSnap.Title, I18n.T("kind." + linkSnap.Kind.ToString().ToLowerInvariant()), 490, 240, linkSnap.Kind, linkSnap.PreviewImage);
             _state.AddEdge(window.Id, poster.Id, VerbKind.Reference);
         }
-        return new Window(I18n.T("app.name"), new Size(340, 300), () => new PetView(_state))
+
+        (float petX, float petY) = _state.Desktop.GetPrimaryWorkAreaCorner(340f, 320f, margin: 16f);
+        return new Window(I18n.T("app.name"), new Size(340, 320), () => new PetView(_state))
         {
             Backdrop = Backdrop.Transparent,
             Background = Color.Transparent,
             AlwaysOnTop = true,
             ShowInactive = true,
             TitleBar = TitleBarStyle.Custom,
-            MinSize = new Size(340, 300),
-            MaxSize = new Size(340, 300),
-            Position = new Point(1500, 820),
+            MinSize = new Size(340, 320),
+            MaxSize = new Size(340, 320),
+            Position = new Point(petX, petY),
             PlacementKey = "pet",
         };
     }
