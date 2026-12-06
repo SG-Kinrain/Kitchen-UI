@@ -85,6 +85,9 @@ public sealed class WindowItem
 
     public nint Handle { get; init; }
 
+    /// <summary>Window aspect ratio (width / height), clamped for sane thumbnail strip layout.</summary>
+    public float AspectRatio { get; init; } = 16f / 9f;
+
     /// <summary>Optional live thumbnail captured from the OS window.</summary>
     public ImageSource? PreviewImage { get; set; }
 }
@@ -103,8 +106,14 @@ public sealed class CountertopCard
 
     public string Subtitle { get; set; } = string.Empty;
 
+    /// <summary>Text excerpt rendered inside text/link/step preview thumbnails.</summary>
+    public string BodyPreview { get; init; } = string.Empty;
+
     /// <summary>What the schematic preview draws when no live image is attached.</summary>
     public SnapshotKind Kind { get; init; } = SnapshotKind.Text;
+
+    /// <summary>Aspect ratio of the preview image (width / height).</summary>
+    public float AspectRatio { get; init; } = 16f / 10f;
 
     /// <summary>Optional live preview carried over from the window or snapshot.</summary>
     public ImageSource? PreviewImage { get; set; }
@@ -112,6 +121,9 @@ public sealed class CountertopCard
     public float X { get; set; }
 
     public float Y { get; set; }
+
+    /// <summary>Monotonic z-order bumped whenever a card is picked up or clicked.</summary>
+    public int ZOrder { get; set; }
 }
 
 /// <summary>A line on the countertop: a verb from one card to another, which is what grants permission.</summary>

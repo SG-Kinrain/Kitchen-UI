@@ -30,6 +30,7 @@ public sealed class MainApp : App
                     _state.KitchenOpen = true;
                 }),
                 MenuFlyoutItem(I18n.T("tray.refresh_windows"), () => _state.RefreshDesktopWindows(includeThumbnails: true)),
+                MenuFlyoutItem(I18n.T("tray.toggle_theme"), () => ThemeManager.Cycle()),
                 MenuFlyoutItem(I18n.T("tray.toggle_lang"), () => I18n.Toggle()),
                 MenuFlyoutSeparator(),
                 MenuFlyoutItem(I18n.T("tray.quit"), () => App.Current.Quit()),
@@ -74,8 +75,8 @@ public sealed class MainApp : App
             // Seed two cards + a read-only reference line for screenshots.
             WindowItem firstWin = _state.Windows[0];
             SnapshotItem linkSnap = _state.Snapshots.FirstOrDefault(s => s.Kind == SnapshotKind.Link) ?? _state.Snapshots[0];
-            CountertopCard window = _state.AddCard(CardSource.Window, firstWin.Id, firstWin.Title, firstWin.App, 80, 64, SnapshotKind.Image, firstWin.PreviewImage);
-            CountertopCard poster = _state.AddCard(CardSource.Snapshot, linkSnap.Id, linkSnap.Title, I18n.T("kind." + linkSnap.Kind.ToString().ToLowerInvariant()), 490, 240, linkSnap.Kind, linkSnap.PreviewImage);
+            CountertopCard window = _state.AddCard(CardSource.Window, firstWin.Id, firstWin.Title, firstWin.App, 88, 64, SnapshotKind.Image, firstWin.PreviewImage, firstWin.AspectRatio);
+            CountertopCard poster = _state.AddCard(CardSource.Snapshot, linkSnap.Id, linkSnap.Title, I18n.T("kind." + linkSnap.Kind.ToString().ToLowerInvariant()), 480, 210, linkSnap.Kind, linkSnap.PreviewImage, 1.55f, linkSnap.Body);
             _state.AddEdge(window.Id, poster.Id, VerbKind.Reference);
         }
 

@@ -38,6 +38,7 @@
 
     <ItemGroup>
     <Content Include="Assets\icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\pet.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- The official Fluent icon set, so no glyph is ever drawn as text. -->

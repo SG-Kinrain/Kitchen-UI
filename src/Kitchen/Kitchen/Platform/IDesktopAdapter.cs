@@ -12,7 +12,9 @@ public sealed record WindowSnapshot(
     string Target,
     bool IsActive,
     nint Handle = 0,
-    byte[]? ThumbnailPng = null);
+    byte[]? ThumbnailPng = null,
+    int PixelWidth = 1600,
+    int PixelHeight = 900);
 
 /// <summary>Something read from the system clipboard.</summary>
 public sealed record ClipboardPayload(
@@ -428,7 +430,9 @@ public sealed unsafe class WindowsDesktop : IDesktopAdapter
                     return true;
             }
 
-            byte[]? thumb = includeThumbnails ? CaptureWindowThumbnail(hwnd, 240, 135) : null;
+            int winW = rect.Right - rect.Left;
+            int winH = rect.Bottom - rect.Top;
+            byte[]? thumb = includeThumbnails ? CaptureWindowThumbnail(hwnd, 420, 220) : null;
             list.Add(new WindowSnapshot(
                 Id: "hwnd-" + hwnd.ToString("X"),
                 App: appName,
@@ -436,7 +440,9 @@ public sealed unsafe class WindowsDesktop : IDesktopAdapter
                 Target: appName,
                 IsActive: hwnd == foreground,
                 Handle: hwnd,
-                ThumbnailPng: thumb));
+                ThumbnailPng: thumb,
+                PixelWidth: winW,
+                PixelHeight: winH));
 
             return true;
         }, 0);

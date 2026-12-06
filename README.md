@@ -30,12 +30,14 @@ $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
 & "$env:USERPROFILE\.dotnet\dotnet.exe" run --project src/Kitchen/Kitchen/Kitchen.csproj
 ```
 
-### Demo Modes & Language
+### Demo Modes, Themes & Custom Pet
 
 - `KITCHEN_UI_DEMO=1` — Open the full-screen Prep Countertop immediately with two linked cards.
 - `KITCHEN_UI_DEMO=2` — Open the Execution Flow screen with a seeded round (including a yellow-light step).
 - `KITCHEN_UI_DEMO=3` — Start a mock round immediately to preview the pet's live bubble and 3-second yellow buffer.
-- `KITCHEN_UI_LANG=en` or `zh-Hans` — Start in English or Simplified Chinese (can also be switched live via the top-bar language icon or tray menu).
+- `KITCHEN_UI_THEME=win11-light|win11-dark|liquid-glass` — Start with Windows 11 Light (default, Task View style), Windows 11 Dark, or the macOS Liquid Glass placeholder (can also be switched live via the top-bar theme icon or tray menu).
+- `KITCHEN_UI_LANG=en` or `zh-Hans` — Start in English or Simplified Chinese (also switchable live).
+- `KITCHEN_UI_PET_IMAGE=<path-to-png>` — Override the default bundled pixel-art mascot (`Assets/pet.png`) with your own transparent sprite.
 
 ### Run Tests
 
@@ -52,8 +54,11 @@ dotnet test
 | Switch Prep ↔ Flow screen | `Ctrl + Mouse Wheel` / `Ctrl+1` / `Ctrl+2` / Top-right dots |
 | Capture clipboard (image, files, URL, text) as snapshot | `Ctrl+V` (on pet or kitchen) / Paste button |
 | Capture files / text / links by drag | Drag & drop onto pet or kitchen curtain |
-| Link two cards with a verb | Pick a verb on the left rail, click source card, then target card (`Esc` cancels) |
-| Remove a card | Hover close icon on card, or focus card + `Delete` / `Backspace` |
+| Drag a window or snapshot onto the countertop | Press & drag any top window preview or bottom snapshot tile straight onto the countertop (or click to add) |
+| Move cards on the countertop | Drag any card freely; cards stay locked to the pointer across repeated drags |
+| Link two cards directly | Drag from the blue port on a card's right edge onto another card, then pick a verb in the midpoint popover |
+| Link via the left verb rail | Pick a verb icon on the left rail, click source card, then target card (`Esc` cancels) |
+| Remove a link or card | Click the midpoint verb pill to delete a link; click the card's corner `×` or focus + `Delete` |
 | Fire from the short intent field | `Ctrl + Enter` or click **Fire** |
 
 ## Architecture

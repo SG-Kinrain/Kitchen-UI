@@ -5,97 +5,170 @@ using Kitchen.Core;
 namespace Kitchen.Views;
 
 /// <summary>
-/// Schematic previews, drawn by the interface itself: a snapshot is a picture of what it is, not a label. Real
-/// thumbnails arrive with the desktop adapter (a window capture, a bitmap from the clipboard); until then these
-/// carry the shape and the colour of the thing so the countertop can be read at a glance.
+/// Explorer-style schematic previews drawn cleanly on the GPU when no live raster bitmap is attached.
+/// Renders actual text snippets for text snapshots, browser cards for links, file-tile thumbnails for files,
+/// miniature node graphs for steps, and window mockups for windows. Adapts automatically to light &amp; dark themes.
 /// </summary>
 public static class Thumbnails
 {
-    /// <summary>Paints a preview of a snapshot in the canvas's whole area.</summary>
-    public static void Paint(CanvasContext canvas, SnapshotKind kind, string seed, Color tint)
+    /// <summary>Paints a rich preview for a snapshot or card.</summary>
+    public static void Paint(CanvasContext canvas, SnapshotKind kind, string title, Color tint, string body = "")
     {
         Size size = canvas.Size;
-        var all = new Rect(0, 0, size.Width, size.Height);
-        canvas.FillRect(all, Tokens.PanelRaised);
-
         float w = size.Width;
         float h = size.Height;
+        if (w < 4f || h < 4f)
+            return;
+
+        bool dark = Tokens.Variant == Fuju.Theming.ThemeVariant.Dark;
+        Color paper = dark ? Color.Argb(0xFF1F222B) : Color.Argb(0xFFF6F8FC);
+        Color headerBg = dark ? Color.Argb(0xFF282C38) : Color.Argb(0xFFE9EEF7);
+        Color barMuted = dark ? Color.Argb(0x45FFFFFF) : Color.Argb(0x321B2538);
+        Color textInk = dark ? Color.Argb(0xD8F2F4F8) : Color.Argb(0xD81E2430);
+        Color textSub = dark ? Color.Argb(0x90F2F4F8) : Color.Argb(0x88424B5E);
+
+        var all = new Rect(0, 0, w, h);
+        canvas.FillRect(all, paper);
+
         float r = Math.Min(w, h);
 
         switch (kind)
         {
             case SnapshotKind.Image:
-                // A photograph: a horizon, a sun, and a dune, in the accent of the snapshot.
-                canvas.FillRect(all, tint.WithAlpha(0.18f));
-                canvas.FillCircle(new Point(w * 0.74f, h * 0.3f), r * 0.11f, tint.WithAlpha(0.85f));
-                var hill = canvas.NewPath();
-                hill.MoveTo(0, h * 0.86f);
-                hill.CubicTo(w * 0.28f, h * 0.52f, w * 0.52f, h * 0.98f, w, h * 0.62f);
-                hill.LineTo(w, h).LineTo(0, h);
-                canvas.FillPath(hill, tint.WithAlpha(0.5f));
+                // Scenic graphic thumbnail with warm sun, layered hills and subtle sky band.
+                canvas.FillRect(all, tint.WithAlpha(dark ? 0.24f : 0.16f));
+                canvas.FillRect(new Rect(0, 0, w, h * 0.55f), tint.WithAlpha(dark ? 0.14f : 0.10f));
+                canvas.FillCircle(new Point(w * 0.72f, h * 0.30f), r * 0.14f, tint.WithAlpha(0.92f));
+
+                var backHill = canvas.NewPath();
+                backHill.MoveTo(0, h * 0.72f);
+                backHill.CubicTo(w * 0.32f, h * 0.44f, w * 0.62f, h * 0.78f, w, h * 0.54f);
+                backHill.LineTo(w, h).LineTo(0, h);
+                canvas.FillPath(backHill, tint.WithAlpha(dark ? 0.42f : 0.32f));
+
+                var frontHill = canvas.NewPath();
+                frontHill.MoveTo(0, h * 0.88f);
+                frontHill.CubicTo(w * 0.30f, h * 0.62f, w * 0.68f, h * 0.94f, w, h * 0.70f);
+                frontHill.LineTo(w, h).LineTo(0, h);
+                canvas.FillPath(frontHill, tint.WithAlpha(dark ? 0.68f : 0.56f));
                 break;
 
             case SnapshotKind.Text:
-                // Lines of text, proportional to the seeded length.
-                int lines = 3 + (Math.Abs(seed.GetHashCode() % 3));
-                for (int i = 0; i < lines; i++)
+                // Miniature document page with actual text content preview (like Windows Explorer preview pane).
+                canvas.FillRect(new Rect(0, 0, 4f, h), tint.WithAlpha(0.85f));
+                string content = string.IsNullOrWhiteSpace(body) ? title : body;
+                string[] rawLines = content.Replace("\r", string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                float lineY = 8f;
+                int maxLines = Math.Max(2, (int)((h - 14f) / 14f));
+                int drawn = 0;
+
+                foreach (string raw in rawLines)
                 {
-                    float y = h * (0.24f + (i * 0.19f));
-                    float width = w * (0.78f - (i * 0.09f));
-                    canvas.FillRect(new Rect(w * 0.11f, y, width, Math.Max(2f, h * 0.055f)), Tokens.InkFaint.WithAlpha(0.5f));
+                    if (drawn >= maxLines)
+                        break;
+                    string line = raw.Trim();
+                    int maxChars = Math.Max(10, (int)((w - 18f) / 6.2f));
+                    while (line.Length > 0 && drawn < maxLines)
+                    {
+                        string slice = line.Length > maxChars ? line[..maxChars] : line;
+                        line = line.Length > maxChars ? line[maxChars..] : string.Empty;
+                        canvas.DrawText(slice, new Point(10f, lineY), drawn == 0 ? textInk : textSub, 9.5f, drawn == 0 ? 600 : 400);
+                        lineY += 13.5f;
+                        drawn++;
+                    }
                 }
 
                 break;
 
             case SnapshotKind.Link:
-                // A browser: a chrome bar, then a page block.
-                canvas.FillRect(new Rect(0, 0, w, h * 0.18f), tint.WithAlpha(0.35f));
-                canvas.FillCircle(new Point(w * 0.06f, h * 0.09f), 2f, Tokens.Ink.WithAlpha(0.55f));
-                canvas.FillCircle(new Point(w * 0.11f, h * 0.09f), 2f, Tokens.Ink.WithAlpha(0.35f));
-                canvas.FillRect(new Rect(w * 0.18f, h * 0.05f, w * 0.7f, h * 0.08f), Tokens.InkFaint.WithAlpha(0.25f));
-                canvas.FillRect(new Rect(w * 0.1f, h * 0.28f, w * 0.8f, h * 0.1f), Tokens.InkFaint.WithAlpha(0.3f));
-                canvas.FillRect(new Rect(w * 0.1f, h * 0.46f, w * 0.55f, h * 0.08f), Tokens.InkFaint.WithAlpha(0.22f));
-                canvas.FillRect(new Rect(w * 0.1f, h * 0.64f, w * 0.68f, h * 0.08f), Tokens.InkFaint.WithAlpha(0.22f));
+                // Miniature browser page preview with URL bar + readable title/domain.
+                float barH = Math.Max(16f, h * 0.24f);
+                canvas.FillRect(new Rect(0, 0, w, barH), headerBg);
+                canvas.FillCircle(new Point(8f, barH * 0.5f), 2.3f, Tokens.Red.WithAlpha(0.75f));
+                canvas.FillCircle(new Point(15f, barH * 0.5f), 2.3f, Tokens.Yellow.WithAlpha(0.8f));
+                canvas.FillCircle(new Point(22f, barH * 0.5f), 2.3f, Tokens.Green.WithAlpha(0.75f));
+                canvas.FillRoundedRect(new Rect(30f, 3.5f, Math.Max(24f, w - 38f), barH - 7f), new CornerRadii(4f), paper);
+
+                string urlText = string.IsNullOrWhiteSpace(body) ? title : body;
+                string host = urlText.Replace("https://", string.Empty).Replace("http://", string.Empty);
+                int urlMax = Math.Max(8, (int)((w - 44f) / 5.5f));
+                if (host.Length > urlMax)
+                    host = host[..urlMax] + "…";
+                canvas.DrawText(host, new Point(34f, 4.5f), textSub, 8.5f, 400);
+
+                // Page hero band + title.
+                canvas.FillRoundedRect(new Rect(8f, barH + 7f, w - 16f, Math.Max(18f, h * 0.30f)), new CornerRadii(5f), tint.WithAlpha(dark ? 0.28f : 0.16f));
+                string pageTitle = title.Length > 22 ? title[..22] + "…" : title;
+                canvas.DrawText(pageTitle, new Point(13f, barH + 11f), textInk, 10f, 600);
+                canvas.FillRoundedRect(new Rect(8f, barH + h * 0.44f, w * 0.62f, 5f), new CornerRadii(2.5f), barMuted);
+                canvas.FillRoundedRect(new Rect(8f, barH + h * 0.58f, w * 0.44f, 5f), new CornerRadii(2.5f), barMuted);
                 break;
 
             case SnapshotKind.File:
-                // A folder with a sheet coming out of it.
-                canvas.FillRect(new Rect(w * 0.14f, h * 0.24f, w * 0.72f, h * 0.58f), tint.WithAlpha(0.28f));
-                canvas.FillRect(new Rect(w * 0.14f, h * 0.16f, w * 0.34f, h * 0.14f), tint.WithAlpha(0.42f));
-                canvas.FillRect(new Rect(w * 0.34f, h * 0.3f, w * 0.36f, h * 0.46f), Tokens.PanelRaised);
-                canvas.FillRect(new Rect(w * 0.38f, h * 0.38f, w * 0.28f, h * 0.03f), Tokens.InkFaint.WithAlpha(0.6f));
-                canvas.FillRect(new Rect(w * 0.38f, h * 0.46f, w * 0.28f, h * 0.03f), Tokens.InkFaint.WithAlpha(0.4f));
+                // Explorer tile style: document sheet with folded corner + crisp extension badge (PSD / PNG / CS / ...).
+                string ext = Path.GetExtension(title).TrimStart('.').ToUpperInvariant();
+                if (ext.Length == 0)
+                    ext = "FILE";
+                if (ext.Length > 5)
+                    ext = ext[..5];
+
+                float docW = Math.Min(w * 0.46f, h * 0.62f);
+                float docH = Math.Min(h * 0.74f, docW * 1.24f);
+                float docX = (w - docW) * 0.5f;
+                float docY = (h - docH) * 0.5f;
+                Color sheetBg = dark ? Color.Argb(0xFF2B303D) : Color.White;
+                canvas.DrawRect(new Rect(docX, docY, docW, docH), sheetBg, tint.WithAlpha(0.55f), 1.3f, new CornerRadii(6f));
+                canvas.FillRect(new Rect(docX + 6f, docY + 10f, docW - 12f, 3.5f), barMuted);
+                canvas.FillRect(new Rect(docX + 6f, docY + 17f, (docW - 12f) * 0.7f, 3.5f), barMuted);
+
+                Size extSz = canvas.MeasureText(ext, 10f, 700);
+                float badgeW = Math.Max(extSz.Width + 12f, docW * 0.76f);
+                float badgeH = extSz.Height + 6f;
+                float badgeX = (w - badgeW) * 0.5f;
+                float badgeY = docY + docH - badgeH - 6f;
+                canvas.FillRoundedRect(new Rect(badgeX, badgeY, badgeW, badgeH), new CornerRadii(4f), tint);
+                canvas.DrawText(ext, new Point(badgeX + ((badgeW - extSz.Width) * 0.5f), badgeY + 3f), Color.White, 10f, 700);
                 break;
 
             case SnapshotKind.Step:
-                // A flow: two nodes and a line.
+                // Miniature execution trajectory graph.
+                float midY = h * 0.52f;
                 canvas.StrokePolyline([
-                    new Point(w * 0.2f, h * 0.5f), new Point(w * 0.5f, h * 0.5f), new Point(w * 0.8f, h * 0.5f),
-                ], Tokens.InkFaint.WithAlpha(0.5f), 1.5f);
-                canvas.FillCircle(new Point(w * 0.2f, h * 0.5f), r * 0.1f, tint);
-                canvas.FillCircle(new Point(w * 0.52f, h * 0.5f), r * 0.07f, tint.WithAlpha(0.7f));
-                canvas.FillCircle(new Point(w * 0.8f, h * 0.5f), r * 0.1f, tint.WithAlpha(0.5f));
+                    new Point(w * 0.16f, midY),
+                    new Point(w * 0.50f, midY),
+                    new Point(w * 0.84f, midY),
+                ], tint.WithAlpha(0.55f), 2f);
+                canvas.FillCircle(new Point(w * 0.16f, midY), r * 0.09f, tint);
+                canvas.FillCircle(new Point(w * 0.50f, midY), r * 0.11f, tint);
+                canvas.FillCircle(new Point(w * 0.84f, midY), r * 0.08f, tint.WithAlpha(0.55f));
+                string stepTitle = title.Length > 20 ? title[..20] + "…" : title;
+                canvas.DrawText(stepTitle, new Point(8f, 8f), textInk, 9.5f, 600);
                 break;
         }
     }
 
-    /// <summary>Paints a schematic window: a title bar with dots and content lines, in the app's accent.</summary>
+    /// <summary>Paints a clean OS-window fallback preview when PrintWindow has no bitmap.</summary>
     public static void PaintWindow(CanvasContext canvas, Color tint)
     {
         Size size = canvas.Size;
         float w = size.Width;
         float h = size.Height;
-        canvas.FillRect(new Rect(0, 0, w, h), Tokens.PanelRaised);
-        canvas.FillRect(new Rect(0, 0, w, h * 0.2f), tint.WithAlpha(0.3f));
-        canvas.FillCircle(new Point(w * 0.06f, h * 0.1f), 1.8f, Tokens.Ink.WithAlpha(0.6f));
-        canvas.FillCircle(new Point(w * 0.1f, h * 0.1f), 1.8f, Tokens.Ink.WithAlpha(0.4f));
-        canvas.FillRect(new Rect(w * 0.3f, h * 0.35f, w * 0.55f, h * 0.08f), Tokens.InkFaint.WithAlpha(0.35f));
-        canvas.FillRect(new Rect(w * 0.3f, h * 0.52f, w * 0.4f, h * 0.07f), Tokens.InkFaint.WithAlpha(0.22f));
-        canvas.FillRect(new Rect(w * 0.3f, h * 0.68f, w * 0.48f, h * 0.07f), Tokens.InkFaint.WithAlpha(0.22f));
-        canvas.FillRect(new Rect(0, h * 0.2f, w * 0.22f, h * 0.8f), Tokens.InkFaint.WithAlpha(0.12f));
+        bool dark = Tokens.Variant == Fuju.Theming.ThemeVariant.Dark;
+        Color body = dark ? Color.Argb(0xFF1F222B) : Color.White;
+        Color chrome = dark ? Color.Argb(0xFF282C37) : Color.Argb(0xFFEDF1F8);
+        Color sidebar = dark ? Color.Argb(0xFF242834) : Color.Argb(0xFFF5F7FB);
+        Color bar = dark ? Color.Argb(0x38FFFFFF) : Color.Argb(0x261B2538);
+
+        canvas.FillRect(new Rect(0, 0, w, h), body);
+        canvas.FillRect(new Rect(0, 0, w, h * 0.18f), chrome);
+        canvas.FillRect(new Rect(0, h * 0.18f, w * 0.24f, h * 0.82f), sidebar);
+        canvas.FillRect(new Rect(w * 0.30f, h * 0.30f, w * 0.56f, h * 0.10f), tint.WithAlpha(0.28f));
+        canvas.FillRect(new Rect(w * 0.30f, h * 0.48f, w * 0.48f, h * 0.07f), bar);
+        canvas.FillRect(new Rect(w * 0.30f, h * 0.62f, w * 0.38f, h * 0.07f), bar);
+        canvas.FillRect(new Rect(w * 0.30f, h * 0.76f, w * 0.52f, h * 0.07f), bar);
     }
 
-    /// <summary>A stable colour for a seed: the same item always looks the same.</summary>
+    /// <summary>A stable colour for a seed so each item keeps a consistent identity.</summary>
     public static Color TintFor(string seed)
     {
         int hash = 0;
@@ -104,8 +177,8 @@ public static class Thumbnails
 
         return (hash % 5) switch
         {
-            0 => Tokens.Fire,
-            1 => Tokens.Blue,
+            0 => Tokens.Blue,
+            1 => Tokens.Fire,
             2 => Tokens.Violet,
             3 => Tokens.Green,
             _ => Tokens.Yellow,
