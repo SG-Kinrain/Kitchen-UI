@@ -1,0 +1,45 @@
+<Project Sdk="Fuju.Sdk">
+
+  <!--
+    A Fuju application. Fuju.Sdk (its version is in global.json) references Fuju, Fuju.Fluent (the Fluent design and
+    controls) and the platform package of the system the build targets, and holds the defaults written out below.
+
+      dotnet run                                    in this directory: run it (dotnet watch for Hot Reload)
+      dotnet test                                   in the solution directory: run the tests
+      dotnet publish -c Release                     one Native AOT executable
+      dotnet publish -c Release -p:FujuPackage=true the artefact to ship: a .app bundle and its zip on macOS,
+                                                    the executable and its zip on Windows, a tarball with
+                                                    the executable, desktop entry and icon on Linux
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <!-- A windowed program, published as one Native AOT executable, trimmed. Culture data stays in: the
+         interface is translated at run time and reads strings from embedded JSON. -->
+    <OutputType>WinExe</OutputType>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>false</InvariantGlobalization>
+
+    <!-- What the packaged application shows. -->
+    <Version>1.0.0</Version>
+    <KitchenName>Kitchen</KitchenName>
+    <FujuBundleIdentifier>com.example.kitchen</FujuBundleIdentifier>
+    <FujuIcon>Assets/icon.png</FujuIcon>
+  </PropertyGroup>
+
+    <!-- The official Fluent icon set, so no glyph is ever drawn as text. -->
+  <ItemGroup>
+    <PackageReference Include="Fuju.Icons.Fluent" Version="0.1.0-preview.11" />
+  </ItemGroup>
+
+  <!-- Every string the interface shows, one file per culture; I18n.cs reads them from the assembly. -->
+  <ItemGroup>
+    <EmbeddedResource Include="I18n\*.json" LogicalName="Kitchen.I18n.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
+

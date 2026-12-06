@@ -1,0 +1,26 @@
+# Build output
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# The single executable a release publish writes
+publish/
+artifacts/
+
+# Secrets and machine-local files
+env.txt
+.env
+*.local.md
+
+# Design notes, target documents and agent state: deliberately not part of the product repository.
+# The repository stays the smallest thing that builds; the thinking behind it lives elsewhere.
+docs/
+SPEC.md
+conversation.txt
+.dsh-meow/
+
+# OS noise
+Thumbs.db
+.DS_Store

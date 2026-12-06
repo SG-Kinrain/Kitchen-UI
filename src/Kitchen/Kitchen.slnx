@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Kitchen/Kitchen.csproj" />
+  <Project Path="Kitchen.Tests/Kitchen.Tests.csproj" />
+</Solution>
