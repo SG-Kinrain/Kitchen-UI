@@ -123,4 +123,109 @@ public sealed class GestureTests
         ui.RunUntilIdle();
         Assert.AreEqual(0, state.ScreenIndex, "and back up");
     }
+
+    [TestMethod]
+    public void SourceCardRemainsDraggableAndEditableAfterLinking()
+    {
+        var state = new AppState();
+        CountertopCard a = state.AddCard(CardSource.Snapshot, state.Snapshots[0].Id, "Card A", "text", 60, 80, SnapshotKind.Text);
+        CountertopCard b = state.AddCard(CardSource.Snapshot, state.Snapshots[1].Id, "Card B", "image", 380, 120, SnapshotKind.Image);
+        using UITest ui = UITest.Mount(() => new KitchenView(state), new Size(1280, 820));
+        ui.RunUntilIdle();
+
+        ui.Click(ui.FindByTestId("verb-read"));
+        ui.Click(ui.FindByTestId("card-" + a.Id));
+        ui.Click(ui.FindByTestId("card-" + b.Id));
+        ui.RunUntilIdle();
+        Assert.AreEqual(1, state.Edges.Count);
+
+        Node cardA = ui.FindByTestId("card-" + a.Id);
+        float ax0 = a.X;
+        ui.Drag(cardA, new Point(cardA.BoundsInWindow.X + cardA.BoundsInWindow.Width / 2 + 80, cardA.BoundsInWindow.Y + cardA.BoundsInWindow.Height / 2 + 40));
+        ui.RunUntilIdle();
+        Assert.IsTrue(a.X > ax0 + 30, $"source card A must remain draggable after edge link (x0={ax0}, x={a.X})");
+
+        Node noteA = ui.FindByTestId("note-" + a.Id);
+        ui.Click(noteA);
+        ui.Type("after link");
+        ui.RunUntilIdle();
+        Assert.AreEqual("after link", a.Note);
+    }
+
+    [TestMethod]
+    public void LinkedCardsRemainOperableDuringPopoverAndAfterReopeningPostFire()
+    {
+        var state = new AppState() { KitchenOpen = true };
+        CountertopCard a = state.AddCard(CardSource.Snapshot, state.Snapshots[0].Id, "Card A", "text", 60, 80, SnapshotKind.Text);
+        CountertopCard b = state.AddCard(CardSource.Snapshot, state.Snapshots[1].Id, "Card B", "image", 380, 120, SnapshotKind.Image);
+        CountertopCard c = state.AddCard(CardSource.Snapshot, state.Snapshots[2].Id, "Card C", "link", 680, 140, SnapshotKind.Link);
+
+        using (UITest ui = UITest.Mount(() => new KitchenView(state), new Size(1280, 820)))
+        {
+            ui.RunUntilIdle();
+            state.CountertopBoundsInWindow = new Rect(98, 180, 1160, 400);
+
+            // Open the inline verb popover between A and B.
+            state.BeginWire(a, 240, 150);
+            state.UpdateWire(420, 160);
+            state.EndWire(420, 160);
+            ui.RunUntilIdle();
+            Assert.IsNotNull(state.PendingVerbPopover);
+
+            // Even while the inline popover is open, upstream card A outside the popover must stay draggable.
+            Node cardA = ui.FindByTestId("card-" + a.Id);
+            float ax0 = a.X;
+            ui.Drag(cardA, new Point(cardA.BoundsInWindow.X + cardA.BoundsInWindow.Width / 2 + 24, cardA.BoundsInWindow.Y + cardA.BoundsInWindow.Height / 2 + 12));
+            ui.RunUntilIdle();
+            Assert.IsTrue(a.X > ax0 + 10, "upstream card A must stay draggable while popover is open");
+
+            // Commit the edge and verify edge badge + both cards remain interactive, and port-A can still wire to C.
+            ui.Click(ui.FindByTestId("inline-verb-reference"));
+            ui.RunUntilIdle();
+            Assert.AreEqual(1, state.Edges.Count);
+            Assert.IsNotNull(ui.FindByTestId("edge-" + state.Edges[0].Id));
+
+            Node portA = ui.FindByTestId("port-" + a.Id);
+            Node cardC = ui.FindByTestId("card-" + c.Id);
+            ui.Drag(portA, new Point(cardC.BoundsInWindow.X + cardC.BoundsInWindow.Width / 2, cardC.BoundsInWindow.Y + cardC.BoundsInWindow.Height / 2));
+            ui.RunUntilIdle();
+            Assert.IsNotNull(state.PendingVerbPopover, "source card wire port must remain draggable after linking");
+            ui.Click(ui.FindByTestId("inline-verb-read"));
+            ui.RunUntilIdle();
+            Assert.AreEqual(2, state.Edges.Count);
+
+            // Fire the round, then reopen the kitchen with the linked cards still on the countertop.
+            ui.Click(ui.FindByTestId("fire"));
+            Assert.IsTrue(state.Firing, "countertop should enter firing state");
+            Assert.IsTrue(state.Running, "round should start immediately on fire");
+        }
+
+        state.Firing = false;
+        state.KitchenOpen = false;
+
+        // Reopen kitchen with the linked cards still on the countertop; upstream card A must still drag & edit cleanly.
+        state.KitchenOpen = true;
+        using (UITest ui2 = UITest.Mount(() => new KitchenView(state), new Size(1280, 820)))
+        {
+            ui2.RunUntilIdle();
+
+            Node cardA = ui2.FindByTestId("card-" + a.Id);
+            float axBefore = a.X;
+            ui2.Drag(cardA, new Point(cardA.BoundsInWindow.X + cardA.BoundsInWindow.Width / 2 + 60, cardA.BoundsInWindow.Y + cardA.BoundsInWindow.Height / 2 + 20));
+            ui2.RunUntilIdle();
+            Assert.IsTrue(a.X > axBefore + 25, $"upstream card A must stay draggable after reopening post-fire (before={axBefore}, after={a.X})");
+
+            Node noteA = ui2.FindByTestId("note-" + a.Id);
+            ui2.Click(noteA);
+            ui2.Type("post-fire edit");
+            ui2.RunUntilIdle();
+            Assert.AreEqual("post-fire edit", a.Note);
+
+            // Clicking the edge badge still removes the edge.
+            string firstEdgeId = state.Edges[0].Id;
+            ui2.Click(ui2.FindByTestId("edge-" + firstEdgeId));
+            ui2.RunUntilIdle();
+            Assert.AreEqual(1, state.Edges.Count);
+        }
+    }
 }

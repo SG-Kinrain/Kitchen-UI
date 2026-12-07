@@ -46,6 +46,10 @@
     <PackageReference Include="Fuju.Icons.Fluent" Version="0.1.0-preview.11" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kitchen.Tests" />
+  </ItemGroup>
+
   <!-- Every string the interface shows, one file per culture; I18n.cs reads them from the assembly. -->
   <ItemGroup>
     <EmbeddedResource Include="I18n\*.json" LogicalName="Kitchen.I18n.%(Filename)%(Extension)" />

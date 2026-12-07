@@ -24,8 +24,34 @@ public sealed record PendingVerbChoice(string FromId, string ToId, float MidX, f
 /// </summary>
 public sealed partial class AppState : Observable
 {
+    internal nint PetHandle { get; set; }
+    internal SynchronizationContext? UiSync { get; set; }
+    internal nint KitchenHandle { get; set; }
+    internal Func<Task>? KitchenExitRequested { get; set; }
+
+    /// <summary>Summons the kitchen overlay immediately, then lazily diffs external browser tabs in the background.</summary>
+    public void OpenKitchen()
+    {
+        RefreshDesktopWindows(includeThumbnails: true);
+        RefreshSystemSnapshots(includeClipboard: true);
+        KitchenOpen = true;
+        _ = RefreshCapturedBrowserTabsAsync(showLoading: RightPanelOpen && RightPanelTab == 2);
+    }
+
+    /// <summary>Closes the kitchen via its exit animation when hosted in a desktop window, or immediately in headless mode.</summary>
+    public void RequestCloseKitchen()
+    {
+        if (!KitchenOpen)
+            return;
+        if (KitchenExitRequested is { } exit)
+            _ = exit();
+        else
+            KitchenOpen = false;
+    }
+
     private int _nextId;
     private int _zCounter;
+    private uint _lastClipboardSeq;
     private CancellationTokenSource? _toastCts;
 
     /// <summary>Whether the kitchen curtain is down.</summary>
@@ -58,6 +84,9 @@ public sealed partial class AppState : Observable
     /// <summary>The traffic light the pet and the bubble show.</summary>
     [State] public partial TrafficLight Traffic { get; set; }
 
+    /// <summary>Human-readable reason shown when waiting for red-light approval.</summary>
+    [State] public partial string ApprovalReason { get; set; } = string.Empty;
+
     /// <summary>How far the yellow countdown has gone, 0 to 1.</summary>
     [State] public partial float YellowProgress { get; set; }
 
@@ -86,6 +115,51 @@ public sealed partial class AppState : Observable
 
     /// <summary>Current countertop bounds in kitchen window coordinates, updated by PrepScreen.</summary>
     public Rect CountertopBoundsInWindow { get; set; }
+    internal Func<Rect>? LiveCountertopBounds { get; set; }
+    internal Func<(Rect ViewportBounds, Rect SurfaceBounds)>? LiveCanvasGeometry { get; set; }
+    internal Action? ResetCanvasViewRequested { get; set; }
+
+    /// <summary>Countertop canvas zoom factor (0.35..2.4).</summary>
+    [State] public partial float CanvasZoom { get; set; } = 1f;
+
+    /// <summary>Countertop canvas pan X offset.</summary>
+    [State] public partial float CanvasPanX { get; set; }
+
+    /// <summary>Countertop canvas pan Y offset.</summary>
+    [State] public partial float CanvasPanY { get; set; }
+
+    /// <summary>True while Space is held over the canvas for drag-panning.</summary>
+    [State] public partial bool CanvasSpacePanning { get; set; }
+
+    /// <summary>User-adjustable height of the embedded WebView viewport in the right Browser tab.</summary>
+    [State] public partial float WebViewHeight { get; set; } = 168f;
+
+    /// <summary>Whether the embedded WebView viewport is expanded to take most of the Browser tab height.</summary>
+    [State] public partial bool WebViewExpanded { get; set; }
+
+    /// <summary>True while dragging a panel or WebView resize splitter so native child HWNDs yield immediately.</summary>
+    [State] public partial bool PanelResizing { get; set; }
+
+    /// <summary>Optional custom verb text when VerbKind.Custom is picked on the left rail.</summary>
+    [State] public partial string CustomRailVerb { get; set; } = string.Empty;
+
+    /// <summary>Edge id currently being renamed inline via double-click, or null.</summary>
+    [State] public partial string? EditingEdgeId { get; set; }
+
+    /// <summary>Draft text while double-click editing an edge verb.</summary>
+    [State] public partial string EditingEdgeDraft { get; set; } = string.Empty;
+
+    /// <summary>Draft custom verb text inside the inline midpoint wire popover.</summary>
+    [State] public partial string InlinePopoverCustomDraft { get; set; } = string.Empty;
+
+    /// <summary>Resets countertop zoom to 100% and pan back to origin.</summary>
+    public void ResetCanvasView()
+    {
+        CanvasZoom = 1f;
+        CanvasPanX = 0f;
+        CanvasPanY = 0f;
+        ResetCanvasViewRequested?.Invoke();
+    }
 
     // ---- Direct edge-port bezier wiring state ----
 
@@ -136,13 +210,10 @@ public sealed partial class AppState : Observable
     /// <summary>The desktop adapter that enumerates real windows, thumbnails, and clipboard.</summary>
     public IDesktopAdapter Desktop { get; }
 
-    /// <summary>The mock engine that stands in for tcode until it is wired in.</summary>
-    public MockEngine Engine { get; }
-
     public AppState(IDesktopAdapter? desktop = null, bool seedMockData = true)
     {
         Desktop = desktop ?? WindowsDesktop.Instance;
-        Engine = new MockEngine(this);
+        InitializeEngines(seedMockData);
         if (seedMockData)
             SeedInitialData();
     }
@@ -150,7 +221,7 @@ public sealed partial class AppState : Observable
     /// <summary>Refreshes the top bar from real desktop windows when available; preserves aspect ratio per window.</summary>
     public int RefreshDesktopWindows(bool includeThumbnails = true)
     {
-        IReadOnlyList<WindowSnapshot> real = Desktop.EnumerateWindows(includeThumbnails, maxCount: 12);
+        IReadOnlyList<WindowSnapshot> real = Desktop.EnumerateWindows(includeThumbnails, maxCount: 18);
         if (real.Count == 0)
             return Windows.Count;
 
@@ -182,12 +253,17 @@ public sealed partial class AppState : Observable
     }
 
     /// <summary>Reads the system clipboard and turns whatever is on it into a snapshot card.</summary>
-    public SnapshotItem? CaptureClipboard()
+    public SnapshotItem? CaptureClipboard(bool notify = true)
     {
+        uint seq = Desktop.GetClipboardSequenceNumber();
+        if (seq != 0)
+            _lastClipboardSeq = seq;
+
         ClipboardPayload? payload = Desktop.ReadClipboard();
         if (payload is null)
         {
-            Notify(I18n.T("toast.clipboard_empty"));
+            if (notify)
+                Notify(I18n.T("toast.clipboard_empty"));
             return null;
         }
 
@@ -204,16 +280,62 @@ public sealed partial class AppState : Observable
             : null;
 
         SnapshotItem snap = AddSnapshot(kind, payload.Title, payload.TextBody, preview);
-        Notify(I18n.T("pet.pasted", snap.Title));
+        if (notify)
+            Notify(I18n.T("pet.pasted", snap.Title));
         return snap;
     }
 
+    /// <summary>Captures the clipboard only if the OS clipboard sequence counter changed since the last read.</summary>
+    public SnapshotItem? CaptureClipboardIfChanged(bool notify = false)
+    {
+        uint seq = Desktop.GetClipboardSequenceNumber();
+        if (seq == 0 || seq == _lastClipboardSeq)
+            return null;
+        _lastClipboardSeq = seq;
+        return CaptureClipboard(notify);
+    }
+
+    /// <summary>Refreshes the snapshot tray from real OS screenshots, recent files, and latest clipboard changes.</summary>
+    public int RefreshSystemSnapshots(bool includeClipboard = true)
+    {
+        if (includeClipboard)
+            _ = CaptureClipboardIfChanged(notify: false);
+
+        foreach (RecentSnapshotSeed seed in Desktop.CollectRecentSnapshots(8))
+        {
+            SnapshotKind kind = seed.Kind == "image" ? SnapshotKind.Image : SnapshotKind.File;
+            ImageSource? preview = seed.ThumbnailBytes is { Length: > 0 } bytes
+                ? ImageSource.FromBytes(bytes, "recent-" + seed.Title + "-" + seed.At.ToUnixTimeMilliseconds())
+                : (kind == SnapshotKind.Image && File.Exists(seed.Path) ? ImageSource.File(seed.Path) : null);
+            AddSnapshot(kind, seed.Title, seed.Path, preview, seed.At);
+        }
+
+        return Snapshots.Count;
+    }
+
+    /// <summary>Turns a dropped or pasted file path into a snapshot with a real image or OS Shell thumbnail.</summary>
+    public SnapshotItem AddDroppedFile(string path, string name)
+    {
+        bool isImg = name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase);
+
+        ImageSource? preview = isImg && File.Exists(path) ? ImageSource.File(path) : null;
+        if (preview is null && Desktop.CaptureFileThumbnail(path) is { Length: > 0 } thumb)
+            preview = ImageSource.FromBytes(thumb, "file-" + name + "-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+        SnapshotKind kind = Directory.Exists(path) ? SnapshotKind.Folder : (isImg ? SnapshotKind.Image : SnapshotKind.File);
+        return AddSnapshot(kind, name, path, preview);
+    }
+
     /// <summary>Adds a snapshot at the front, unless an identical one is already there.</summary>
-    public SnapshotItem AddSnapshot(SnapshotKind kind, string title, string body = "", ImageSource? preview = null)
+    public SnapshotItem AddSnapshot(SnapshotKind kind, string title, string body = "", ImageSource? preview = null, DateTimeOffset? at = null)
     {
         foreach (SnapshotItem existing in Snapshots)
         {
-            if (existing.Kind == kind && existing.Title == title && existing.Body == body && preview is null)
+            if (existing.Kind == kind && existing.Title == title && existing.Body == body && (preview is null || body.Length > 0))
                 return existing;
         }
 
@@ -223,6 +345,7 @@ public sealed partial class AppState : Observable
             Kind = kind,
             Title = title,
             Body = body,
+            At = at ?? DateTimeOffset.Now,
             PreviewImage = preview,
         };
         Snapshots.Insert(0, item);
@@ -247,11 +370,19 @@ public sealed partial class AppState : Observable
         {
             if (existing.Source == source && existing.SourceId == sourceId)
             {
-                existing.X = Math.Max(12f, x);
-                existing.Y = Math.Max(12f, y);
-                existing.ZOrder = ++_zCounter;
-                LayoutVersion++;
-                return existing;
+                bool sameContent = kind != SnapshotKind.Link
+                    || (string.Equals(existing.Title, title, StringComparison.Ordinal)
+                        && string.Equals(existing.BodyPreview, bodyPreview, StringComparison.Ordinal));
+                if (sameContent)
+                {
+                    existing.X = Math.Max(12f, x);
+                    existing.Y = Math.Max(12f, y);
+                    existing.ZOrder = ++_zCounter;
+                    if (preview is not null && existing.PreviewImage is null)
+                        existing.PreviewImage = preview;
+                    LayoutVersion++;
+                    return existing;
+                }
             }
         }
 
@@ -287,7 +418,7 @@ public sealed partial class AppState : Observable
     {
         int index = Cards.Count;
         float x = 56f + ((index % 4) * 236f);
-        float y = 44f + ((index / 4) * 184f);
+        float y = 36f + ((index / 4) * 204f);
         return (x, y);
     }
 
@@ -314,19 +445,34 @@ public sealed partial class AppState : Observable
         if (payload is null)
             return false;
 
-        Rect area = CountertopBoundsInWindow;
-        bool inside = area.Width > 0 && area.Height > 0
-            && windowPosition.X >= area.X && windowPosition.X <= area.X + area.Width
-            && windowPosition.Y >= area.Y && windowPosition.Y <= area.Y + area.Height;
+        Rect viewport = LiveCountertopBounds?.Invoke() is { Width: > 0, Height: > 0 } live
+            ? live
+            : CountertopBoundsInWindow;
+        Rect surface = viewport;
+        if (LiveCanvasGeometry is { } geomFn)
+        {
+            (Rect vp, Rect surf) = geomFn();
+            if (vp.Width > 0 && vp.Height > 0)
+                viewport = vp;
+            if (surf.Width > 0 && surf.Height > 0)
+                surface = surf;
+        }
+
+        bool inside = viewport.Width > 0 && viewport.Height > 0
+            && windowPosition.X >= viewport.X && windowPosition.X <= viewport.X + viewport.Width
+            && windowPosition.Y >= viewport.Y && windowPosition.Y <= viewport.Y + viewport.Height;
 
         if (!inside)
             return false;
 
         ScreenIndex = 0;
+        float zoom = Math.Clamp(CanvasZoom, 0.35f, 2.4f);
         float cardW = ComputeCardWidth(payload.AspectRatio);
-        const float CardH = 148f;
-        float localX = Math.Clamp(windowPosition.X - area.X - (cardW * 0.5f), 12f, Math.Max(12f, area.Width - cardW - 12f));
-        float localY = Math.Clamp(windowPosition.Y - area.Y - (CardH * 0.5f), 12f, Math.Max(12f, area.Height - CardH - 12f));
+        const float CardH = 186f;
+        float worldW = Math.Max(viewport.Width / zoom, surface.Width / zoom);
+        float worldH = Math.Max(viewport.Height / zoom, surface.Height / zoom);
+        float localX = Math.Clamp(((windowPosition.X - surface.X) / zoom) - (cardW * 0.5f), 12f, Math.Max(12f, worldW - cardW - 12f));
+        float localY = Math.Clamp(((windowPosition.Y - surface.Y) / zoom) - (CardH * 0.5f), 12f, Math.Max(12f, worldH - CardH - 12f));
 
         AddCard(payload.Source, payload.SourceId, payload.Title, payload.Subtitle, localX, localY, payload.Kind, payload.PreviewImage, payload.AspectRatio, payload.BodyPreview);
         Notify(I18n.T("toast.added_card", payload.Title));
@@ -377,8 +523,10 @@ public sealed partial class AppState : Observable
 
         if (ActiveVerb is { } railVerb)
         {
-            if (AddEdge(fromId, target.Id, railVerb) is not null)
-                Notify(I18n.T("toast.linked", I18n.T("verbs." + railVerb.ToString().ToLowerInvariant())));
+            string label = railVerb == VerbKind.Custom ? CustomRailVerb.Trim() : string.Empty;
+            VerbKind effective = railVerb == VerbKind.Custom && label.Length == 0 ? VerbKind.Link : railVerb;
+            if (AddEdge(fromId, target.Id, effective, label) is not null)
+                Notify(I18n.T("toast.linked", FormatEdgeLabel(effective, label)));
             ActiveVerb = null;
             LayoutVersion++;
             return;
@@ -389,24 +537,36 @@ public sealed partial class AppState : Observable
             return;
 
         float fromW = ComputeCardWidth(fromCard.AspectRatio);
-        float toW = ComputeCardWidth(target.AspectRatio);
         float midX = ((fromCard.X + fromW) + target.X) * 0.5f;
         float midY = ((fromCard.Y + 74f) + (target.Y + 74f)) * 0.5f;
+        InlinePopoverCustomDraft = string.Empty;
         PendingVerbPopover = new PendingVerbChoice(fromId, target.Id, midX, midY);
         LayoutVersion++;
     }
 
-    /// <summary>Applies the verb picked from the inline midpoint popover.</summary>
-    public void CommitPendingWire(VerbKind verb)
+    /// <summary>Applies the verb (or optional custom text / plain arrow) picked from the inline midpoint popover.</summary>
+    public void CommitPendingWire(VerbKind verb, string customLabel = "")
     {
         PendingVerbChoice? pending = PendingVerbPopover;
         PendingVerbPopover = null;
+        InlinePopoverCustomDraft = string.Empty;
         if (pending is null)
             return;
 
-        if (AddEdge(pending.FromId, pending.ToId, verb) is not null)
-            Notify(I18n.T("toast.linked", I18n.T("verbs." + verb.ToString().ToLowerInvariant())));
+        string trimmed = customLabel.Trim();
+        VerbKind effective = verb == VerbKind.Custom && trimmed.Length == 0 ? VerbKind.Link : verb;
+        if (AddEdge(pending.FromId, pending.ToId, effective, trimmed) is not null)
+            Notify(I18n.T("toast.linked", FormatEdgeLabel(effective, trimmed)));
         LayoutVersion++;
+    }
+
+    public static string FormatEdgeLabel(VerbKind verb, string customLabel)
+    {
+        if (!string.IsNullOrWhiteSpace(customLabel))
+            return customLabel.Trim();
+        if (verb == VerbKind.Link)
+            return "->";
+        return I18n.T("verbs." + verb.ToString().ToLowerInvariant());
     }
 
     /// <summary>Finds the topmost card whose bounding box contains (x, y) in countertop local coordinates.</summary>
@@ -446,26 +606,79 @@ public sealed partial class AppState : Observable
         return null;
     }
 
-    /// <summary>Links two cards with a verb; replaces an existing edge between the same pair or refuses exact duplicates.</summary>
-    public VerbEdge? AddEdge(string fromId, string toId, VerbKind verb)
+    /// <summary>Links two cards with a directional verb or plain arrow (supports bidirectional A->B and B->A).</summary>
+    public VerbEdge? AddEdge(string fromId, string toId, VerbKind verb, string customLabel = "")
     {
         if (fromId == toId)
             return null;
+        string trimmed = customLabel.Trim();
+        VerbKind effective = verb == VerbKind.Custom && trimmed.Length == 0 ? VerbKind.Link : verb;
         foreach (VerbEdge edge in Edges)
         {
-            if (edge.FromId == fromId && edge.ToId == toId && edge.Verb == verb)
+            if (edge.FromId == fromId
+                && edge.ToId == toId
+                && edge.Verb == effective
+                && string.Equals(edge.CustomLabel, trimmed, StringComparison.Ordinal))
+            {
                 return null;
+            }
         }
 
-        var item = new VerbEdge { Id = NextId("edge"), FromId = fromId, ToId = toId, Verb = verb };
+        var item = new VerbEdge
+        {
+            Id = NextId("edge"),
+            FromId = fromId,
+            ToId = toId,
+            Verb = effective,
+            CustomLabel = trimmed,
+        };
         Edges.Add(item);
         LayoutVersion++;
         return item;
     }
 
+    /// <summary>Opens inline verb text editing on an existing edge.</summary>
+    public void BeginEditEdge(VerbEdge edge)
+    {
+        EditingEdgeId = edge.Id;
+        EditingEdgeDraft = !string.IsNullOrWhiteSpace(edge.CustomLabel)
+            ? edge.CustomLabel
+            : (edge.Verb == VerbKind.Link ? string.Empty : I18n.T("verbs." + edge.Verb.ToString().ToLowerInvariant()));
+        LayoutVersion++;
+    }
+
+    /// <summary>Commits an edited edge label; empty text turns the edge into a plain directional arrow (->).</summary>
+    public void CommitEditEdge(VerbEdge edge, string text)
+    {
+        string trimmed = text.Trim();
+        if (trimmed.Length == 0)
+        {
+            edge.Verb = VerbKind.Link;
+            edge.CustomLabel = string.Empty;
+        }
+        else
+        {
+            edge.Verb = VerbKind.Custom;
+            edge.CustomLabel = trimmed;
+        }
+
+        EditingEdgeId = null;
+        EditingEdgeDraft = string.Empty;
+        LayoutVersion++;
+    }
+
+    public void CancelEditEdge()
+    {
+        EditingEdgeId = null;
+        EditingEdgeDraft = string.Empty;
+        LayoutVersion++;
+    }
+
     /// <summary>Removes one edge from the countertop.</summary>
     public void RemoveEdge(VerbEdge edge)
     {
+        if (EditingEdgeId == edge.Id)
+            EditingEdgeId = null;
         Edges.Remove(edge);
         LayoutVersion++;
     }
@@ -526,8 +739,10 @@ public sealed partial class AppState : Observable
             return;
         }
 
-        if (AddEdge(PendingFromId, card.Id, verb) is not null)
-            Notify(I18n.T("toast.linked", I18n.T("verbs." + verb.ToString().ToLowerInvariant())));
+        string label = verb == VerbKind.Custom ? CustomRailVerb.Trim() : string.Empty;
+        VerbKind effective = verb == VerbKind.Custom && label.Length == 0 ? VerbKind.Link : verb;
+        if (AddEdge(PendingFromId, card.Id, effective, label) is not null)
+            Notify(I18n.T("toast.linked", FormatEdgeLabel(effective, label)));
 
         PendingFromId = null;
         ActiveVerb = null;
@@ -592,16 +807,13 @@ public sealed partial class AppState : Observable
         {
             1 => items.OrderByDescending(s => s.At),
             2 => items.Where(s => s.Kind == SnapshotKind.Step),
-            3 => items.Where(s => s.Kind is SnapshotKind.Image or SnapshotKind.File or SnapshotKind.Link),
+            3 => items.Where(s => s.Kind is SnapshotKind.Image or SnapshotKind.File or SnapshotKind.Folder or SnapshotKind.Link),
             _ => items,
         };
 
         if (FilterIndex == 4)
         {
-            var onCountertop = new HashSet<string>(StringComparer.Ordinal);
-            foreach (CountertopCard card in Cards)
-                onCountertop.Add(card.SourceId);
-            return items.OrderByDescending(s => onCountertop.Contains(s.Id))
+            return items.OrderByDescending(ComputeProximityScore)
                 .ThenBy(s => s.Used)
                 .ThenByDescending(s => s.At)
                 .ToList();

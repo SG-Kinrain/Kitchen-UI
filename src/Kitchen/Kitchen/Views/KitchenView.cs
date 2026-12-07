@@ -23,15 +23,42 @@ public sealed partial class KitchenView : Component
 {
     private readonly AppState _state;
     private readonly Animated<float> _curtainAlpha = Animated.Create(0f);
-    private readonly Animated<float> _curtainSlide = Animated.Create(14f);
+    private readonly Animated<float> _topBarSlide = Animated.Create(-28f);
+    private readonly Animated<float> _topBarAlpha = Animated.Create(0f);
+    private readonly Animated<float> _railSlide = Animated.Create(-(Tokens.RailWidth + 36f));
+    private readonly Animated<float> _railAlpha = Animated.Create(0f);
+    private readonly Animated<float> _centerSlide = Animated.Create(20f);
+    private readonly Animated<float> _centerScale = Animated.Create(0.97f);
+    private readonly Animated<float> _centerAlpha = Animated.Create(0f);
+    private readonly Animated<float> _traySlide = Animated.Create(Tokens.TrayHeight + 44f);
+    private readonly Animated<float> _trayAlpha = Animated.Create(0f);
+    private readonly Animated<float> _windowTravel = Animated.Create(0f);
+    private readonly Animated<float> _screenSlide = Animated.Create(0f);
+    private readonly Animated<float> _screenScale = Animated.Create(1f);
+    private readonly Animated<float> _screenAlpha = Animated.Create(1f);
+    private Node? _foregroundTile;
+    [State] private partial WindowFlight? ForegroundFlight { get; set; }
+    [State] private partial bool ForegroundArrived { get; set; }
+    [State] private partial int DisplayedScreen { get; set; }
+    [State] private partial int TrayLimit { get; set; } = 16;
+    private int _targetScreen;
+    private sealed record WindowFlight(Fuju.Imaging.ImageSource Image, Rect From, Rect To, float RadiusFrom, float RadiusTo);
     private bool _chipDragged;
+    private bool _exiting;
+    private float _resizeStartWidth;
+    private float _resizeStartX;
 
-    public KitchenView(AppState state) => _state = state;
+    public KitchenView(AppState state)
+    {
+        _state = state;
+        DisplayedScreen = _state.ScreenIndex;
+        _targetScreen = _state.ScreenIndex;
+        ForegroundArrived = !_state.Windows.Any(w => w.WasActive && w.Handle != 0 && w.PreviewImage is not null);
+    }
 
     protected override Node Build()
     {
-        _ = EnterAsync();
-        _ = ApplyThemeBlurAsync();
+        _ = InitializeAndEnterAsync();
 
         return Dynamic(() =>
         {
@@ -39,77 +66,109 @@ public sealed partial class KitchenView : Component
             _ = I18n.Culture;
 
             return Stack(
+                    Stack().AlignSelf(Align.Stretch, Align.Stretch)
+                        .Style(() => new Style().Background(Tokens.Veil).Opacity(_curtainAlpha.Value)),
                     Column(
-                            TopBar().Height(Tokens.TopBarHeight),
+                            Stack(TopBar()).Height(Tokens.TopBarHeight)
+                                .Style(() => new Style().Translate(0f, _topBarSlide.Value).Opacity(_topBarAlpha.Value)),
                             Row(
-                                    Rail().Width(Tokens.RailWidth),
-                                    Stack(Center()).Grow())
+                                    Stack(Rail()).Width(Tokens.RailWidth)
+                                        .Style(() => new Style().Translate(_railSlide.Value, 0f).Opacity(_railAlpha.Value)),
+                                    Row(
+                                            Stack(Center()).Grow()
+                                                .Style(() => new Style().Translate(0f, _centerSlide.Value).Scale(_centerScale.Value).Opacity(_centerAlpha.Value)),
+                                            RightPanelResizeGrip(),
+                                            Stack(new WorkspacePanel(_state, HandleExternalDrag, AddPayloadAtNextSlot))
+                                                .Style(() => new Style().Opacity(_centerAlpha.Value)))
+                                        .Gap(3)
+                                        .Grow())
                                 .Gap(14)
                                 .Grow(),
-                            Tray().Height(Tokens.TrayHeight))
+                            Stack(Tray()).Height(Tokens.TrayHeight)
+                                .Style(() => new Style().Translate(0f, _traySlide.Value).Opacity(_trayAlpha.Value)))
                         .Gap(14)
                         .Padding(20)
-                        .AlignItems(Align.Stretch)
-                        .Style(() => new Style().Opacity(_curtainAlpha.Value).Translate(0f, _curtainSlide.Value)),
+                        .AlignItems(Align.Stretch),
+                    Dynamic(ForegroundFlightLayer),
                     DragGhostLayer(),
+                    Show(() => _state.ActiveVerb == VerbKind.Custom, () =>
+                        Stack(
+                                Row(
+                                        Icon(FluentIcons.Edit20Regular).Width(14).Height(14).Foreground(Tokens.Accent),
+                                        TextField(() => _state.CustomRailVerb, v => _state.CustomRailVerb = v)
+                                            .Placeholder(I18n.T("verb.custom_placeholder"))
+                                            .FontSize(11.5f)
+                                            .Foreground(Tokens.Ink)
+                                            .Background(Tokens.CanvasWell)
+                                            .Border(1, Tokens.Accent)
+                                            .CornerRadius(7)
+                                            .Padding(8, 4)
+                                            .Width(190)
+                                            .TestId("rail-custom-verb-input"))
+                                    .Gap(6)
+                                    .Padding(10, 7)
+                                    .CornerRadius(11)
+                                    .Background(Tokens.PanelRaised)
+                                    .Border(1.2f, Tokens.Accent)
+                                    .Elevation(FluentElevation.Flyout)
+                                    .AlignItems(Align.Center))
+                            .Padding(new Insets(Tokens.RailWidth + 34f, Tokens.TopBarHeight + 34f, 0, 0))
+                            .AlignSelf(Align.Start, Align.Start)),
+                    Show(() => _state.AgentPanelOpen, () =>
+                        Stack(new AgentPanel(_state))
+                            .Padding(new Insets(0, Tokens.TopBarHeight + 28f, 20f, 0))
+                            .AlignSelf(Align.End, Align.Start)),
                     ToastBanner())
-                .Background(Tokens.Veil)
                 .Theme(Tokens.Variant)
+                .Focusable()
+                .Shortcut(new KeyChord(Key.Escape), Dismiss)
                 .DropTarget(DragEffects.Copy, DataFormat.Files, DataFormat.Text, DataFormat.Url)
                 .OnDrop(OnDropAsync)
-                .OnScroll(OnScroll, first: true)
-                .OnKeyDown(OnKeyDown);
+                .OnPointerPressed(_ => { if (_state.AgentPanelOpen) _state.AgentPanelOpen = false; EnsurePetOnTop(); })
+                .OnPreviewScroll(OnScroll)
+                .OnKeyDown(OnKeyDown)
+                .OnKeyUp(OnKeyUp);
         });
     }
 
-    private async Task EnterAsync()
-    {
-        _ = _curtainAlpha.AnimateTo(1f, MotionKit.Base);
-        await _curtainSlide.AnimateTo(0f, MotionKit.Base);
-    }
-
-    private async Task ApplyThemeBlurAsync()
-    {
-        await Task.Delay(70, Unmounted);
-        RefreshBlur();
-    }
-
-    private void RefreshBlur()
-    {
-        if (AppWindow.Of(this)?.NativeHandle is { } handle && handle != 0)
-        {
-            _state.Desktop.TryApplyFramelessOverlay(handle, hideFromTaskbar: false);
-            bool ok = _state.Desktop.TryEnableBlur(handle, Tokens.BlurTintAbgr);
-            if (Environment.GetEnvironmentVariable("KITCHEN_UI_DEMO") is not null)
-                File.WriteAllText(Path.Combine(Path.GetTempPath(), "blur.txt"), ok ? "blur ok" : "blur refused");
-        }
-    }
+    internal int CurrentDisplayedScreen => DisplayedScreen;
 
     private Node Center() =>
-        Dynamic(() =>
-        {
-            _ = I18n.Culture;
-            _ = ThemeManager.CurrentId;
-            return (Node)(_state.ScreenIndex == 0
-                ? new PrepScreen(_state)
-                : new FlowScreen(_state));
-        });
+        Stack(
+                Dynamic(() =>
+                {
+                    _ = I18n.Culture;
+                    _ = ThemeManager.CurrentId;
+                    int target = _state.ScreenIndex;
+                    if (target != _targetScreen)
+                        _ = SwitchScreenAsync(target);
+
+                    return (Node)(DisplayedScreen == 0
+                        ? new PrepScreen(_state)
+                        : new FlowScreen(_state));
+                }))
+            .Style(() => new Style()
+                .Translate(_screenSlide.Value, 0f)
+                .Scale(_screenScale.Value)
+                .Opacity(_screenAlpha.Value))
+            .Grow();
 
     private Node TopBar() =>
         Row(
-                ScrollView(
+                W.HorizontalScroll(
                         Dynamic(() => _state.Windows.Count == 0
                             ? (Node)W.Empty(I18n.T("windows.empty"), FluentIcons.Window20Regular)
                             : Row(_state.Windows.Select(w => (Node)WindowPreviewTile(w)).ToArray())
                                 .Gap(14)
-                                .AlignItems(Align.Center)),
-                        ScrollAxes.Horizontal)
+                                .AlignItems(Align.Center)))
+                    .TestId("top-windows-scroll")
                     .Grow(),
                 Column(
                         Row(
                                 W.IconButton(FluentIcons.ArrowReset20Regular, I18n.T("kitchen.refresh"), () =>
                                 {
                                     int count = _state.RefreshDesktopWindows(includeThumbnails: true);
+                                    _state.RefreshSystemSnapshots(includeClipboard: true);
                                     _state.Notify(I18n.T("toast.refreshed", count));
                                 }),
                                 W.IconButton(FluentIcons.ClipboardPaste20Regular, I18n.T("kitchen.paste"), () => _state.CaptureClipboard()),
@@ -120,17 +179,15 @@ public sealed partial class KitchenView : Component
                                 }).TestId("toggle-theme"),
                                 W.IconButton(FluentIcons.Translate20Regular, I18n.T("kitchen.lang"), () => I18n.Toggle())
                                     .TestId("toggle-lang"),
-                                W.IconButton(FluentIcons.Dismiss20Regular, I18n.T("kitchen.close"), () => _state.KitchenOpen = false))
+                                W.IconButton(FluentIcons.Target20Regular, I18n.T("kitchen.spotlight"), () => _state.PreviewSpotlightGuide())
+                                    .TestId("preview-spotlight"),
+                                W.IconButton(FluentIcons.Dismiss20Regular, I18n.T("kitchen.close"), () => _state.RequestCloseKitchen()))
                             .Gap(4)
                             .AlignItems(Align.Center),
-                        Row(ScreenDot(0), ScreenDot(1))
-                            .Gap(6)
-                            .Padding(10, 6)
-                            .CornerRadius(Tokens.RadiusChip)
-                            .Background(Tokens.PanelRaised)
-                            .Border(1, Tokens.StrokeSubtle)
-                            .AlignSelf(Align.End)
-                            .ToolTip(I18n.T("kitchen.screen.hint")))
+                        Row(AgentStatusPill(), ScreenSwitcher())
+                            .Gap(8)
+                            .AlignItems(Align.Center)
+                            .AlignSelf(Align.End))
                     .Gap(8)
                     .AlignItems(Align.End))
             .Gap(14)
@@ -152,115 +209,195 @@ public sealed partial class KitchenView : Component
         return I18n.T("kitchen.theme") + " · " + name;
     }
 
-    private Node ScreenDot(int index)
+    private Node AgentStatusPill() =>
+        Dynamic(() =>
+        {
+            _ = _state.ActiveBackend;
+            _ = _state.SessionVersion;
+            _ = _state.ExecutionMode;
+            _ = _state.ModelsVersion;
+            _ = I18n.Culture;
+            _ = ThemeManager.CurrentId;
+
+            IAgentEngine engine = _state.Engine;
+            bool ready = engine.Available || engine.Kind == AgentBackendKind.Mock;
+            string sessionTag = engine.ActiveSessionId is { Length: > 0 } sid
+                ? "#" + (sid.Length > 6 ? sid[..6] : sid)
+                : I18n.T("agent.session_new_badge");
+
+            string modeLabel = _state.ExecutionMode switch
+            {
+                AgentExecutionMode.AutoReview => I18n.T("agent.mode.auto_review"),
+                AgentExecutionMode.FullAccess => I18n.T("agent.mode.full_access"),
+                _ => I18n.T("agent.mode.ask_approval"),
+            };
+            Color modeColor = _state.ExecutionMode switch
+            {
+                AgentExecutionMode.AutoReview => Tokens.Violet,
+                AgentExecutionMode.FullAccess => Tokens.Fire,
+                _ => Tokens.Blue,
+            };
+
+            string modelTag = string.Empty;
+            if (!string.IsNullOrWhiteSpace(_state.SelectedModel))
+            {
+                string shortModel = _state.SelectedModel.Contains('/')
+                    ? _state.SelectedModel[(_state.SelectedModel.IndexOf('/') + 1)..]
+                    : _state.SelectedModel;
+                if (shortModel.Length > 16)
+                    shortModel = shortModel[..16] + "…";
+                modelTag = string.IsNullOrWhiteSpace(_state.SelectedEffort)
+                    ? shortModel
+                    : $"{shortModel} ({_state.SelectedEffort})";
+            }
+
+            string summary = string.IsNullOrEmpty(modelTag)
+                ? $"{engine.DisplayName} · {sessionTag}"
+                : $"{engine.DisplayName} · {modelTag} · {sessionTag}";
+
+            return Row(
+                    W.Dot(ready ? Tokens.Green : Tokens.Yellow, 6),
+                    Text(summary)
+                        .FontSize(11)
+                        .FontWeight(600)
+                        .Foreground(Tokens.Ink)
+                        .MaxLines(1),
+                    Stack(Text(modeLabel).FontSize(9.5f).FontWeight(700).Foreground(modeColor))
+                        .Padding(6, 1)
+                        .CornerRadius(999)
+                        .Background(modeColor.WithAlpha(0.15f)))
+                .Gap(6)
+                .Padding(10, 6)
+                .CornerRadius(10)
+                .Background(_state.AgentPanelOpen ? Tokens.AccentSoft : Tokens.CanvasWell)
+                .Border(1, _state.AgentPanelOpen ? Tokens.Accent : Tokens.StrokeSubtle)
+                .Cursor(CursorShape.PointingHand)
+                .Hover(s => s
+                    .Background(Tokens.PanelHover)
+                    .BorderColor(Tokens.StrokeStrong)
+                    .Transition(StyleProperties.Background | StyleProperties.BorderColor, MotionKit.Quick))
+                .Transition(StyleProperties.Background | StyleProperties.BorderColor, MotionKit.Quick)
+                .AlignItems(Align.Center)
+                .TestId("agent-panel-toggle")
+                .TabStop(true)
+                .OnPointerPressed(e =>
+                {
+                    e.Handled = true;
+                    _state.AgentPanelOpen = !_state.AgentPanelOpen;
+                    if (_state.AgentPanelOpen)
+                    {
+                        _ = _state.RefreshModelsAsync();
+                        _ = _state.RefreshSessionsAsync();
+                    }
+                })
+                .ToolTip(I18n.T("agent.tooltip"));
+        });
+
+    private Node ScreenSwitcher() =>
+        Row(
+                ScreenTabButton(0, FluentIcons.Grid20Regular, I18n.T("kitchen.screen.prep")),
+                ScreenTabButton(1, FluentIcons.Branch20Regular, I18n.T("kitchen.screen.flow")))
+            .Gap(3)
+            .Padding(3)
+            .CornerRadius(10)
+            .Background(Tokens.CanvasWell)
+            .Border(1, Tokens.StrokeSubtle)
+            .AlignSelf(Align.End)
+            .ToolTip(I18n.T("kitchen.screen.hint"));
+
+    private Node ScreenTabButton(int index, VectorPath icon, string label)
     {
         bool active = _state.ScreenIndex == index;
-        return Stack()
-            .Width(active ? 26 : 8)
-            .Height(8)
-            .CornerRadius(4)
-            .Background(active ? Tokens.Accent : Tokens.Stroke)
+        return Row(
+                Icon(icon).Width(14).Height(14).Foreground(active ? Tokens.Accent : Tokens.InkMuted),
+                Text(label).FontSize(11).FontWeight(active ? 600 : 500).Foreground(active ? Tokens.Ink : Tokens.InkMuted))
+            .Gap(6)
+            .Padding(10, 5)
+            .CornerRadius(7)
+            .Background(active ? Tokens.PanelRaised : Color.Transparent)
+            .Border(1, active ? Tokens.Stroke : Color.Transparent)
+            .Elevation(active ? FluentElevation.Card : FluentElevation.Layer)
             .Cursor(CursorShape.PointingHand)
-            .Hover(s => s.Background(active ? Tokens.AccentHover : Tokens.InkMuted).Transition(StyleProperties.Background, MotionKit.Quick))
-            .Transition(StyleProperties.Background | StyleProperties.CornerRadii, MotionKit.Base)
-            .TestId("screen-" + index)
-            .OnPointerPressed(_ => _state.ScreenIndex = index)
-            .ToolTip(index == 0 ? I18n.T("kitchen.screen.prep") : I18n.T("kitchen.screen.flow"));
-    }
-
-    /// <summary>
-    /// Win11 Task View style window preview: fixed height (<see cref="Tokens.WindowThumbHeight"/>), width scales
-    /// proportionally to the window's true aspect ratio, with minimal header and drag-to-countertop support.
-    /// </summary>
-    private Node WindowPreviewTile(WindowItem window)
-    {
-        float thumbH = Tokens.WindowThumbHeight;
-        float thumbW = Math.Clamp(thumbH * window.AspectRatio, 88f, 232f);
-        float tileW = thumbW + 12f;
-
-        var payload = new DragPayload(
-            Source: CardSource.Window,
-            SourceId: window.Id,
-            Title: window.Title,
-            Subtitle: window.App,
-            Kind: SnapshotKind.Image,
-            AspectRatio: window.AspectRatio,
-            PreviewImage: window.PreviewImage,
-            BodyPreview: string.Empty);
-
-        return Column(
-                Row(
-                        W.Dot(window.WasActive ? Tokens.Green : Tokens.Stroke, 6),
-                        Text(window.Title).FontSize(11).FontWeight(500).Foreground(Tokens.Ink).MaxLines(1).MaxWidth(thumbW - 14f))
-                    .Gap(6)
-                    .MaxWidth(thumbW)
-                    .Clip()
-                    .AlignItems(Align.Center),
-                Stack(
-                        window.PreviewImage is { } preview
-                            ? (Node)Image(preview).Stretch(Stretch.UniformToFill).Width(thumbW).Height(thumbH)
-                            : Canvas(c => Thumbnails.PaintWindow(c, Thumbnails.TintFor(window.App))).Width(thumbW).Height(thumbH))
-                    .Width(thumbW)
-                    .Height(thumbH)
-                    .CornerRadius(6)
-                    .Border(1, Tokens.StrokeSubtle)
-                    .Clip())
-            .Width(tileW)
-            .Padding(6)
-            .Gap(5)
-            .CornerRadius(10)
-            .Background(Tokens.PanelRaised)
-            .Border(1.2f, window.WasActive ? Tokens.Accent.WithAlpha(0.65f) : Tokens.StrokeSubtle)
-            .Elevation(FluentElevation.Card)
-            .Cursor(CursorShape.Grab)
             .Hover(s => s
-                .Background(Tokens.PanelHover)
-                .BorderColor(Tokens.Accent)
-                .Scale(1.02f)
-                .Transition(StyleProperties.Background | StyleProperties.BorderColor | StyleProperties.Transform, MotionKit.Quick))
+                .Background(active ? Tokens.PanelHover : Tokens.PanelRaised.WithAlpha(0.55f))
+                .BorderColor(active ? Tokens.StrokeStrong : Tokens.StrokeSubtle)
+                .Transition(StyleProperties.Background | StyleProperties.BorderColor, MotionKit.Quick))
             .Pressed(s => s
                 .Background(Tokens.PanelPressed)
-                .Scale(0.98f)
+                .Scale(0.97f)
                 .Transition(StyleProperties.Background | StyleProperties.Transform, MotionKit.Quick))
             .FocusVisible(s => s.Ring(Tokens.FocusRing, 2f, 2f))
             .Transition(StyleProperties.Background | StyleProperties.BorderColor | StyleProperties.Transform, MotionKit.Quick)
-            .TestId("window-" + window.Id)
+            .AlignItems(Align.Center)
+            .TestId("screen-" + index)
             .TabStop(true)
-            .OnPointerPressed(_ => _chipDragged = false)
-            .Draggable(e => HandleExternalDrag(payload, e), threshold: 6)
-            .OnPointerReleased(_ =>
-            {
-                if (_chipDragged)
-                {
-                    _chipDragged = false;
-                    return;
-                }
-
-                AddPayloadAtNextSlot(payload);
-            })
+            .OnPointerPressed(_ => _state.ScreenIndex = index)
             .OnKeyDown(e =>
             {
                 if (e.Kind == KeyEventKind.Down && (e.Key == Key.Enter || e.Key == Key.Space))
                 {
                     e.Handled = true;
-                    AddPayloadAtNextSlot(payload);
+                    _state.ScreenIndex = index;
                 }
             })
-            .ToolTip(window.App + " — " + window.Title);
+            .ToolTip(label + " · " + I18n.T("kitchen.screen.hint"));
     }
 
     /// <summary>Compact icon-only verb rail; hover tooltip explains verb name + read/write permission.</summary>
+    private Node RightPanelResizeGrip() =>
+        Show(() => _state.RightPanelOpen, () =>
+            Stack(
+                    Stack()
+                        .Width(3)
+                        .Height(52)
+                        .CornerRadius(2)
+                        .Background(Tokens.StrokeStrong)
+                        .AlignSelf(Align.Center, Align.Center))
+                .Width(10)
+                .AlignSelf(Align.Stretch, Align.Stretch)
+                .Cursor(CursorShape.ResizeLeftRight)
+                .Hover(s => s.Background(Tokens.Accent.WithAlpha(0.18f)))
+                .CornerRadius(5)
+                .TestId("right-panel-resizer")
+                .Draggable(OnRightPanelResizeDrag, threshold: 2)
+                .OnDoubleClick(() => _state.RightPanelWidth = Tokens.RightPanelWidth)
+                .ToolTip(I18n.T("right.resize_hint")));
+
+    private void OnRightPanelResizeDrag(DragEventArgs e)
+    {
+        switch (e.Phase)
+        {
+            case DragPhase.Started:
+                _state.PanelResizing = true;
+                _resizeStartWidth = _state.RightPanelWidth;
+                _resizeStartX = e.WindowPosition.X;
+                break;
+            case DragPhase.Moved:
+                float dx = e.WindowPosition.X - _resizeStartX;
+                _state.RightPanelWidth = Math.Clamp(_resizeStartWidth - dx, 260f, 1080f);
+                break;
+            case DragPhase.Ended:
+            case DragPhase.Cancelled:
+                _state.PanelResizing = false;
+                break;
+        }
+    }
+
     private Node Rail() =>
         Column(
-                Dynamic(() => Column(Verbs.All.Select(v => (Node)VerbButton(v)).ToArray())
-                    .Gap(8)
+                Dynamic(() => Column(
+                        Verbs.All
+                            .Concat([VerbKind.Link, VerbKind.Custom])
+                            .Select(v => (Node)VerbButton(v))
+                            .ToArray())
+                    .Gap(6)
                     .AlignItems(Align.Center)),
                 Spacer(),
                 Column(
                         W.Dot(Tokens.Blue, 7).ToolTip(I18n.T("verb.readonly")),
                         W.Dot(Tokens.Fire, 7).ToolTip(I18n.T("verb.writable")),
                         W.Dot(Tokens.Violet, 7).ToolTip(I18n.T("verbs.fork")))
-                    .Gap(7)
+                    .Gap(6)
                     .AlignItems(Align.Center))
             .Gap(10)
             .Padding(10, 12)
@@ -279,7 +416,7 @@ public sealed partial class KitchenView : Component
         string perm = verb.IsReadOnly() ? I18n.T("verb.readonly") : I18n.T("verb.writable");
 
         return Stack(
-                Icon(verb.IconPath()).Width(18).Height(18).Foreground(active ? Color.White : tint)
+                Icon(verb.IconPath()).Width(16).Height(16).Foreground(active ? Color.White : tint)
                     .AlignSelf(Align.Center, Align.Center))
             .Width(42)
             .Height(42)
@@ -323,11 +460,14 @@ public sealed partial class KitchenView : Component
                 (FluentIcons.Target20Regular, "filter.proximity"),
             ];
 
-            IReadOnlyList<SnapshotItem> visible = _state.VisibleSnapshots();
             return Column(
                     Row(
                             Row(filters
-                                .Select((f, index) => (Node)W.IconChip(f.Icon, I18n.T(f.Key), _state.FilterIndex == index, () => _state.FilterIndex = index, Tokens.Accent))
+                                .Select((f, index) => (Node)W.IconChip(f.Icon, I18n.T(f.Key), _state.FilterIndex == index, () =>
+                                {
+                                    _state.FilterIndex = index;
+                                    TrayLimit = 16;
+                                }, Tokens.Accent))
                                 .ToArray())
                                 .Gap(6),
                             Spacer(),
@@ -335,163 +475,36 @@ public sealed partial class KitchenView : Component
                         .Gap(10)
                         .Height(30)
                         .AlignItems(Align.Center),
-                    visible.Count == 0
-                        ? (Node)Stack(W.Empty(
+                    Show(() => _state.VisibleSnapshots().Count == 0, () =>
+                        Stack(W.Empty(
                                 _state.Snapshots.Count == 0 ? I18n.T("tray.empty") : I18n.T("tray.filter_empty"),
                                 FluentIcons.ClipboardPaste20Regular))
-                            .Padding(12, 24)
-                        : ScrollView(
-                            Row(visible.Select(s => (Node)SnapshotPreviewTile(s)).ToArray()).Gap(12),
-                            ScrollAxes.Horizontal))
+                            .Padding(12, 24)),
+                    Show(() => _state.VisibleSnapshots().Count > 0, () =>
+                        W.HorizontalScroll(
+                                Row(
+                                        For(
+                                            () => _state.VisibleSnapshots().Take(TrayLimit),
+                                            s => s.Id + "|" + (s.Used ? "1" : "0"),
+                                            SnapshotPreviewTile),
+                                        Show(() => _state.VisibleSnapshots().Count > TrayLimit, () =>
+                                            W.Pill(
+                                                I18n.T("tray.load_more", _state.VisibleSnapshots().Count - TrayLimit),
+                                                false,
+                                                () => TrayLimit += 16,
+                                                Tokens.Accent).TestId("tray-load-more")))
+                                    .Gap(12)
+                                    .AlignItems(Align.Center))
+                            .TestId("tray-snapshots-scroll")
+                            .Grow()))
                 .Gap(10)
-                .Padding(14, 12)
-                .CornerRadius(Tokens.RadiusPanel)
+                .Padding(16, 12)
+                .CornerRadius(Tokens.RadiusCardPanel)
                 .Background(Tokens.Panel)
-                .Border(1, Tokens.StrokeSubtle)
-                .Elevation(FluentElevation.Control)
+                .Border(1, Tokens.Stroke)
+                .Elevation(FluentElevation.Flyout)
                 .AlignItems(Align.Stretch)
                 .Clip();
-        });
-
-    /// <summary>Explorer thumbnail-grid style snapshot tile; drag up to drop anywhere on the countertop.</summary>
-    private Node SnapshotPreviewTile(SnapshotItem snapshot)
-    {
-        Color tint = Thumbnails.TintFor(snapshot.Id + snapshot.Title);
-        var payload = new DragPayload(
-            Source: CardSource.Snapshot,
-            SourceId: snapshot.Id,
-            Title: snapshot.Title,
-            Subtitle: I18n.T("kind." + snapshot.Kind.ToString().ToLowerInvariant()),
-            Kind: snapshot.Kind,
-            AspectRatio: 1.55f,
-            PreviewImage: snapshot.PreviewImage,
-            BodyPreview: snapshot.Body);
-
-        return Column(
-                Stack(
-                        snapshot.PreviewImage is { } preview
-                            ? (Node)Image(preview).Stretch(Stretch.UniformToFill).Width(148).Height(84)
-                            : Canvas(c => Thumbnails.Paint(c, snapshot.Kind, snapshot.Title, tint, snapshot.Body)).Width(148).Height(84),
-                        Show(() => snapshot.Used, () => Stack(
-                                Icon(FluentIcons.CheckmarkCircle20Filled).Width(13).Height(13).Foreground(Tokens.Green))
-                            .Padding(3)
-                            .CornerRadius(999)
-                            .Background(Tokens.PanelRaised.WithAlpha(0.92f))
-                            .AlignSelf(Align.End, Align.Start)
-                            .ToolTip(I18n.T("tray.used"))))
-                    .Width(148)
-                    .Height(84)
-                    .CornerRadius(7)
-                    .Border(1, Tokens.StrokeSubtle)
-                    .Clip(),
-                Text(snapshot.Title)
-                    .FontSize(11)
-                    .Foreground(snapshot.Used ? Tokens.InkFaint : Tokens.Ink)
-                    .MaxLines(1)
-                    .MaxWidth(146))
-            .Width(160)
-            .Height(118)
-            .Padding(6)
-            .Gap(5)
-            .CornerRadius(10)
-            .Background(Tokens.PanelRaised)
-            .Border(1, Tokens.StrokeSubtle)
-            .Elevation(FluentElevation.Card)
-            .Opacity(snapshot.Used ? 0.62f : 1f)
-            .Cursor(CursorShape.Grab)
-            .Hover(s => s
-                .Background(Tokens.PanelHover)
-                .BorderColor(Tokens.Accent)
-                .Scale(1.02f)
-                .Transition(StyleProperties.Background | StyleProperties.BorderColor | StyleProperties.Transform, MotionKit.Quick))
-            .Pressed(s => s
-                .Background(Tokens.PanelPressed)
-                .Scale(0.97f)
-                .Transition(StyleProperties.Background | StyleProperties.Transform, MotionKit.Quick))
-            .FocusVisible(s => s.Ring(Tokens.FocusRing, 2f, 2f))
-            .Transition(StyleProperties.Background | StyleProperties.BorderColor | StyleProperties.Transform, MotionKit.Quick)
-            .TestId("snap-" + snapshot.Id)
-            .TabStop(true)
-            .OnPointerPressed(_ => _chipDragged = false)
-            .Draggable(e => HandleExternalDrag(payload, e), threshold: 6)
-            .OnPointerReleased(_ =>
-            {
-                if (_chipDragged)
-                {
-                    _chipDragged = false;
-                    return;
-                }
-
-                AddPayloadAtNextSlot(payload);
-            })
-            .OnKeyDown(e =>
-            {
-                if (e.Kind == KeyEventKind.Down && (e.Key == Key.Enter || e.Key == Key.Space))
-                {
-                    e.Handled = true;
-                    AddPayloadAtNextSlot(payload);
-                }
-            })
-            .ToolTip(snapshot.Title + (snapshot.Used ? " · " + I18n.T("tray.used") : string.Empty));
-    }
-
-    private void HandleExternalDrag(DragPayload payload, DragEventArgs e)
-    {
-        switch (e.Phase)
-        {
-            case DragPhase.Started:
-                _chipDragged = true;
-                _state.BeginExternalDrag(payload, e.WindowPosition);
-                break;
-            case DragPhase.Moved:
-                _chipDragged = true;
-                _state.UpdateExternalDrag(e.WindowPosition);
-                break;
-            case DragPhase.Ended:
-                _state.EndExternalDrag(e.WindowPosition);
-                break;
-            case DragPhase.Cancelled:
-                _state.ActiveDrag = null;
-                break;
-        }
-    }
-
-    private void AddPayloadAtNextSlot(DragPayload payload)
-    {
-        (float x, float y) = _state.NextCardPosition();
-        _state.AddCard(payload.Source, payload.SourceId, payload.Title, payload.Subtitle, x, y, payload.Kind, payload.PreviewImage, payload.AspectRatio, payload.BodyPreview);
-        _state.Notify(I18n.T("toast.added_card", payload.Title));
-    }
-
-    /// <summary>Floating preview card that smoothly tracks the pointer during any cross-zone drag.</summary>
-    private Node DragGhostLayer() =>
-        Dynamic(() =>
-        {
-            if (_state.ActiveDrag is not { } drag)
-                return Stack();
-
-            float ghostW = 160f;
-            float ghostH = 104f;
-            float x = Math.Max(0f, _state.DragWindowX - (ghostW * 0.5f));
-            float y = Math.Max(0f, _state.DragWindowY - (ghostH * 0.5f));
-
-            return Absolute(
-                    Stack(
-                            drag.PreviewImage is { } preview
-                                ? (Node)Image(preview).Stretch(Stretch.UniformToFill).Width(ghostW - 10f).Height(ghostH - 10f)
-                                : Canvas(c => Thumbnails.Paint(c, drag.Kind, drag.Title, Thumbnails.TintFor(drag.SourceId + drag.Title), drag.BodyPreview))
-                                    .Width(ghostW - 10f)
-                                    .Height(ghostH - 10f))
-                        .Width(ghostW)
-                        .Height(ghostH)
-                        .Padding(5)
-                        .CornerRadius(10)
-                        .Background(Tokens.PanelRaised)
-                        .Border(2, Tokens.Accent)
-                        .Elevation(FluentElevation.Flyout)
-                        .Opacity(0.92f)
-                        .At(x, y))
-                .Grow();
         });
 
     private Node ToastBanner() =>
@@ -516,18 +529,7 @@ public sealed partial class KitchenView : Component
             foreach (var file in files.Take(8))
             {
                 string path = file.LocalPath ?? file.Name;
-                string name = Path.GetFileName(path);
-                bool isImg = name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase);
-
-                Fuju.Imaging.ImageSource? preview = isImg && File.Exists(path)
-                    ? Fuju.Imaging.ImageSource.File(path)
-                    : null;
-
-                _state.AddSnapshot(isImg ? SnapshotKind.Image : SnapshotKind.File, name, path, preview);
+                _state.AddDroppedFile(path, Path.GetFileName(path));
             }
 
             _state.Notify(I18n.T("pet.pasted", Path.GetFileName(files[0].LocalPath ?? files[0].Name)));
@@ -551,10 +553,35 @@ public sealed partial class KitchenView : Component
     {
         if ((e.Modifiers & KeyModifiers.Control) == 0)
             return;
+        e.Handled = true;
         if (e.DeltaY > 0)
             _state.ScreenIndex = 1;
         else if (e.DeltaY < 0)
             _state.ScreenIndex = 0;
+    }
+
+    private void Dismiss()
+    {
+        if (_state.AgentPanelOpen)
+        {
+            _state.AgentPanelOpen = false;
+            return;
+        }
+
+        if (_state.PendingVerbPopover is not null)
+        {
+            _state.PendingVerbPopover = null;
+            return;
+        }
+
+        if (_state.PendingFromId is not null || _state.ActiveVerb is not null)
+        {
+            _state.PendingFromId = null;
+            _state.ActiveVerb = null;
+            return;
+        }
+
+        _state.RequestCloseKitchen();
     }
 
     private void OnKeyDown(KeyEventArgs e)
@@ -562,23 +589,17 @@ public sealed partial class KitchenView : Component
         if (e.Kind != KeyEventKind.Down)
             return;
 
+        if (e.Key == Key.Space || e.Code == KeyCode.Space)
+        {
+            _state.CanvasSpacePanning = true;
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            if (_state.PendingVerbPopover is not null)
-            {
-                _state.PendingVerbPopover = null;
-                return;
-            }
-
-            if (_state.PendingFromId is not null || _state.ActiveVerb is not null)
-            {
-                _state.PendingFromId = null;
-                _state.ActiveVerb = null;
-                return;
-            }
-
-            _state.KitchenOpen = false;
+            Dismiss();
             return;
         }
 
@@ -596,10 +617,45 @@ public sealed partial class KitchenView : Component
             return;
         }
 
-        if ((e.Modifiers & KeyModifiers.Control) != 0 && e.Key.IsCharacter && (e.Key.CodePoint == 'v' || e.Key.CodePoint == 'V'))
+        if ((e.Modifiers & KeyModifiers.Control) != 0 && e.Key.IsCharacter)
         {
+            int cp = e.Key.CodePoint;
+            if (cp == 'v' || cp == 'V')
+            {
+                e.Handled = true;
+                _state.CaptureClipboard();
+            }
+            else if (cp == 'p' || cp == 'P')
+            {
+                e.Handled = true;
+                _state.OpenRightPanelTab(0);
+            }
+            else if (cp == 'g' || cp == 'G')
+            {
+                e.Handled = true;
+                _state.OpenRightPanelTab(1);
+            }
+            else if (cp == 't' || cp == 'T')
+            {
+                e.Handled = true;
+                _state.OpenRightPanelTab(2);
+            }
+            else if (cp == '`' || cp == '~')
+            {
+                e.Handled = true;
+                string dir = Directory.Exists(_state.WorkspaceBrowseDir) ? _state.WorkspaceBrowseDir : _state.ProjectDirectory;
+                if (_state.Desktop.TryOpenTerminal(dir))
+                    _state.Notify(I18n.T("toast.terminal_opened"));
+            }
+        }
+    }
+
+    private void OnKeyUp(KeyEventArgs e)
+    {
+        if (e.Key == Key.Space && _state.CanvasSpacePanning)
+        {
+            _state.CanvasSpacePanning = false;
             e.Handled = true;
-            _state.CaptureClipboard();
         }
     }
 }

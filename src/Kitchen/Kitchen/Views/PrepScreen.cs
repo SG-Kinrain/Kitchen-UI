@@ -11,25 +11,80 @@ using static Fuju.UI;
 namespace Kitchen.Views;
 
 /// <summary>
-/// The prep screen: direct-manipulation countertop with rock-solid card dragging (updating <see cref="Node.AbsoluteStart"/>
-/// and <see cref="Node.AbsoluteTop"/> directly), edge-port bezier wiring with an inline midpoint verb picker, clickable
-/// edge badges to remove links, and a staggered spring fly-away animation toward the pet on fire.
+/// The prep screen: direct-manipulation zoomable/pannable countertop with rock-solid card dragging,
+/// edge-port bezier wiring with directional arrowheads, bidirectional loopback separation, inline verb picker
+/// (preset, plain ->, or custom text), double-click edge verb editing, and fly-away animation on fire.
 /// </summary>
 public sealed partial class PrepScreen : Component
 {
+    private const float CanvasVirtualWidth = 3200f;
+    private const float CanvasVirtualHeight = 2000f;
+
     private readonly AppState _state;
-    private readonly List<CardView> _cards = [];
+    private readonly Dictionary<string, CardView> _cardViews = new();
     private StackLayout? _canvasHost;
+    private ScrollViewNode? _scrollHost;
+    private AbsoluteLayout? _surfaceNode;
+    private bool _panning;
+    private Point _panStartWin;
+    private Point _panStartOffset;
 
     public PrepScreen(AppState state) => _state = state;
 
     protected override Node Build()
     {
+        // Keep the background canvas, cards, edge badges, and inline verb popover as siblings in a single
+        // Absolute layout so no stacked overlay container steals pointer hit-testing from upstream cards.
+        _surfaceNode = Absolute(
+                Canvas(DrawGrid)
+                    .Start(0f)
+                    .Top(0f)
+                    .End(0f)
+                    .Bottom(0f)
+                    .ZIndex(0),
+                Canvas(DrawWires)
+                    .Start(0f)
+                    .Top(0f)
+                    .End(0f)
+                    .Bottom(0f)
+                    .ZIndex(0)
+                    .OnPointerPressed(_ =>
+                    {
+                        _state.PendingVerbPopover = null;
+                        _state.PendingFromId = null;
+                        _state.ActiveVerb = null;
+                        if (_state.EditingEdgeId is not null)
+                            _state.CancelEditEdge();
+                    })
+                    .OnPointerReleased(_ =>
+                    {
+                        if (!_panning)
+                            _canvasHost?.Focus();
+                    }),
+                For(() => _state.Cards, c => c.Id, BuildCardNode),
+                For(() => _state.Edges, e => e.Id, BuildEdgeBadge),
+                For(
+                    () =>
+                    {
+                        _ = I18n.Culture;
+                        _ = ThemeManager.CurrentId;
+                        return _state.PendingVerbPopover is { } p ? [p] : Array.Empty<PendingVerbChoice>();
+                    },
+                    p => $"{p.FromId}->{p.ToId}@{p.MidX:0.##},{p.MidY:0.##}|{I18n.Culture}|{ThemeManager.CurrentId}",
+                    BuildInlineVerbPopoverCard))
+            .Width(CanvasVirtualWidth)
+            .Height(CanvasVirtualHeight);
+
+        _scrollHost = ScrollView(_surfaceNode, ScrollAxes.Both)
+            .ZoomRange(0.35f, 2.4f)
+            .ZoomMode(ScrollZoomMode.Disabled)
+            .ZoomFactor(() => _state.CanvasZoom, z => _state.CanvasZoom = z)
+            .ScrollBars(false)
+            .TestId("prep-scroll")
+            .Grow();
+
         _canvasHost = Stack(
-                Canvas(DrawCountertop).Grow(),
-                Dynamic(BuildCardsLayer).Grow(),
-                Dynamic(BuildEdgeBadgesLayer).Grow(),
-                Dynamic(BuildInlineVerbPopover).Grow(),
+                _scrollHost,
                 Show(() => _state.Cards.Count == 0, () =>
                     Stack(W.Empty(I18n.T("kitchen.empty"), FluentIcons.Sparkle20Regular))
                         .Padding(18, 12)
@@ -37,13 +92,64 @@ public sealed partial class PrepScreen : Component
                         .Background(Tokens.PanelRaised)
                         .Border(1, Tokens.StrokeSubtle)
                         .Elevation(FluentElevation.Card)
-                        .AlignSelf(Align.Center, Align.Center)))
+                        .AlignSelf(Align.Center, Align.Center)),
+                Show(() => _state.CanvasSpacePanning, () =>
+                    Stack()
+                        .AlignSelf(Align.Stretch, Align.Stretch)
+                        .Cursor(CursorShape.Grabbing)))
             .CornerRadius(Tokens.RadiusPanel)
             .Background(Tokens.CanvasWell)
             .Border(1, Tokens.StrokeSubtle)
+            .Focusable()
+            .Cursor(() => _panning || _state.CanvasSpacePanning, CursorShape.Grabbing, CursorShape.Arrow)
+            .OnPreviewScroll(OnCanvasScroll)
+            .OnPointerPressed(OnCanvasPointerPressed)
+            .OnPointerMoved(OnCanvasPointerMoved)
+            .OnPointerReleased(OnCanvasPointerReleased)
+            .OnKeyDown(e =>
+            {
+                if (e.Kind == KeyEventKind.Down && (e.Key == Key.Space || e.Code == KeyCode.Space))
+                {
+                    _state.CanvasSpacePanning = true;
+                    e.Handled = true;
+                }
+            })
+            .OnKeyUp(e =>
+            {
+                if (e.Key == Key.Space || e.Code == KeyCode.Space)
+                {
+                    _state.CanvasSpacePanning = false;
+                    e.Handled = true;
+                }
+            })
             .Grow()
             .Clip();
 
+        Func<Rect> viewportProvider = () => _canvasHost?.BoundsInWindow ?? default;
+        Func<(Rect, Rect)> geometryProvider = () => (_canvasHost?.BoundsInWindow ?? default, _surfaceNode?.BoundsInWindow ?? default);
+        Action resetView = () =>
+        {
+            if (_scrollHost is { } sv)
+            {
+                sv.ZoomFactor = 1f;
+                sv.ScrollTo(0f, 0f, animate: false);
+                _state.CanvasZoom = sv.ZoomFactor;
+                _state.CanvasPanX = sv.ScrollOffset.X;
+                _state.CanvasPanY = sv.ScrollOffset.Y;
+            }
+        };
+        _state.LiveCountertopBounds = viewportProvider;
+        _state.LiveCanvasGeometry = geometryProvider;
+        _state.ResetCanvasViewRequested = resetView;
+        Unmounted.Register(() =>
+        {
+            if (_state.LiveCountertopBounds == viewportProvider)
+                _state.LiveCountertopBounds = null;
+            if (_state.LiveCanvasGeometry == geometryProvider)
+                _state.LiveCanvasGeometry = null;
+            if (_state.ResetCanvasViewRequested == resetView)
+                _state.ResetCanvasViewRequested = null;
+        });
         _ = SyncCountertopBoundsAsync();
 
         return Column(
@@ -53,6 +159,87 @@ public sealed partial class PrepScreen : Component
             .AlignItems(Align.Stretch)
             .AlignSelf(Align.Stretch)
             .Grow();
+    }
+
+    private void OnCanvasScroll(ScrollEventArgs e)
+    {
+        if ((e.Modifiers & KeyModifiers.Alt) == 0 || _scrollHost is not { } sv)
+            return;
+
+        e.Handled = true;
+        float step = e.DeltaY < 0 ? 1.12f : (1f / 1.12f);
+        float nextZoom = Math.Clamp(_state.CanvasZoom * step, 0.35f, 2.4f);
+        Rect vp = sv.BoundsInWindow;
+        Point? focal = vp.Width > 0 && vp.Height > 0
+            ? new Point(e.Event.Position.X - vp.X, e.Event.Position.Y - vp.Y)
+            : null;
+        sv.ChangeZoom(nextZoom, focal);
+        _state.CanvasZoom = sv.ZoomFactor;
+        _state.CanvasPanX = sv.ScrollOffset.X;
+        _state.CanvasPanY = sv.ScrollOffset.Y;
+    }
+
+    private void OnCanvasPointerPressed(PointerEventArgs e)
+    {
+        if (_scrollHost is not { } sv)
+            return;
+
+        bool middleBtn = e.Button == PointerButton.Middle;
+        bool spacePan = e.Button == PointerButton.Primary && _state.CanvasSpacePanning;
+        if (!middleBtn && !spacePan)
+            return;
+
+        _panning = true;
+        _panStartWin = e.WindowPosition;
+        _panStartOffset = sv.ScrollOffset;
+        e.Handled = true;
+    }
+
+    private void OnCanvasPointerMoved(PointerEventArgs e)
+    {
+        if (!_panning || _scrollHost is not { } sv)
+            return;
+
+        float dx = e.WindowPosition.X - _panStartWin.X;
+        float dy = e.WindowPosition.Y - _panStartWin.Y;
+        sv.ScrollTo(_panStartOffset.X - dx, _panStartOffset.Y - dy, animate: false);
+        _state.CanvasPanX = sv.ScrollOffset.X;
+        _state.CanvasPanY = sv.ScrollOffset.Y;
+        e.Handled = true;
+    }
+
+    private void OnCanvasPointerReleased(PointerEventArgs e)
+    {
+        if (!_panning)
+            return;
+        _panning = false;
+        e.Handled = true;
+    }
+
+    private void OnSpacePanDrag(DragEventArgs e)
+    {
+        if (_scrollHost is not { } sv)
+            return;
+
+        switch (e.Phase)
+        {
+            case DragPhase.Started:
+                _panning = true;
+                _panStartWin = e.WindowPosition;
+                _panStartOffset = sv.ScrollOffset;
+                break;
+            case DragPhase.Moved:
+                float dx = e.WindowPosition.X - _panStartWin.X;
+                float dy = e.WindowPosition.Y - _panStartWin.Y;
+                sv.ScrollTo(_panStartOffset.X - dx, _panStartOffset.Y - dy);
+                _state.CanvasPanX = sv.ScrollOffset.X;
+                _state.CanvasPanY = sv.ScrollOffset.Y;
+                break;
+            case DragPhase.Ended:
+            case DragPhase.Cancelled:
+                _panning = false;
+                break;
+        }
     }
 
     private async Task SyncCountertopBoundsAsync()
@@ -70,45 +257,120 @@ public sealed partial class PrepScreen : Component
         }
     }
 
-    private Node BuildCardsLayer()
+    private Node BuildCardNode(CountertopCard card)
     {
-        _cards.Clear();
-        foreach (CountertopCard card in _state.Cards)
-        {
-            var view = new CardView(_state, card, _cards.Count, () => _canvasHost?.BoundsInWindow ?? default);
-            view.At(card.X, card.Y);
-            view.ZIndex(card.ZOrder);
-            _cards.Add(view);
-        }
-
-        return Absolute(_cards.Cast<Node>().ToArray()).Grow();
+        var view = new CardView(_state, card, _cardViews.Count, () => _surfaceNode?.BoundsInWindow ?? default);
+        _cardViews[card.Id] = view;
+        return view
+            .Start(() =>
+            {
+                _ = _state.LayoutVersion;
+                return card.X;
+            })
+            .Top(() =>
+            {
+                _ = _state.LayoutVersion;
+                return card.Y;
+            })
+            .ZIndex(() =>
+            {
+                _ = _state.LayoutVersion;
+                return card.ZOrder;
+            });
     }
 
-    /// <summary>Interactive midpoint verb badges on top of every existing bezier edge (click to remove).</summary>
-    private Node BuildEdgeBadgesLayer()
+    private Point ComputeEdgeBadgeOrigin(VerbEdge edge)
     {
-        _ = _state.LayoutVersion;
-        _ = I18n.Culture;
-        _ = ThemeManager.CurrentId;
+        CountertopCard? from = _state.FindCard(edge.FromId);
+        CountertopCard? to = _state.FindCard(edge.ToId);
+        if (from is null || to is null)
+            return new Point(-1000f, -1000f);
 
-        var badges = new List<Node>(_state.Edges.Count);
-        foreach (VerbEdge edge in _state.Edges)
+        (Point a, Point c1, Point c2, Point b) = ComputeEdgeCurve(edge, from, to);
+        Point mid = CubicAt(a, c1, c2, b, 0.5f);
+        return new Point(Math.Max(8f, mid.X - 42f), Math.Max(8f, mid.Y - 14f));
+    }
+
+    /// <summary>Interactive midpoint verb badge on top of an existing bezier edge (double-click to edit, click × to remove).</summary>
+    private Node BuildEdgeBadge(VerbEdge edge)
+    {
+        return Dynamic(() =>
         {
-            CountertopCard? from = _state.FindCard(edge.FromId);
-            CountertopCard? to = _state.FindCard(edge.ToId);
-            if (from is null || to is null)
-                continue;
-
-            (Point a, Point c1, Point c2, Point b) = ComputeEdgeCurve(from, to);
-            Point mid = CubicAt(a, c1, c2, b, 0.5f);
+            _ = I18n.Culture;
+            _ = ThemeManager.CurrentId;
+            _ = _state.EditingEdgeId;
             Color tint = edge.Verb.AccentColor();
-            string verbName = I18n.T("verbs." + edge.Verb.ToString().ToLowerInvariant());
+            bool isEditing = _state.EditingEdgeId == edge.Id;
 
-            VerbEdge captured = edge;
-            var badge = Row(
-                    Icon(edge.Verb.IconPath()).Width(12).Height(12).Foreground(tint),
-                    Text(verbName).FontSize(11).FontWeight(600).Foreground(tint),
-                    Icon(FluentIcons.Dismiss20Regular).Width(10).Height(10).Foreground(Tokens.InkFaint))
+        Node badge;
+        if (isEditing)
+        {
+            badge = Row(
+                    TextField(() => _state.EditingEdgeDraft, v => _state.EditingEdgeDraft = v)
+                        .Placeholder(I18n.T("verb.custom_placeholder"))
+                        .FontSize(11)
+                        .Foreground(Tokens.Ink)
+                        .Background(Tokens.CanvasWell)
+                        .Border(1, Tokens.Accent)
+                        .CornerRadius(6)
+                        .Padding(7, 3)
+                        .Width(132)
+                        .TestId("edge-edit-input-" + edge.Id)
+                        .OnKeyDown(e =>
+                        {
+                            if (e.Kind == KeyEventKind.Down && e.Key == Key.Enter)
+                            {
+                                e.Handled = true;
+                                _state.CommitEditEdge(edge, _state.EditingEdgeDraft);
+                            }
+                            else if (e.Kind == KeyEventKind.Down && e.Key == Key.Escape)
+                            {
+                                e.Handled = true;
+                                _state.CancelEditEdge();
+                            }
+                        }),
+                    Stack(Icon(FluentIcons.Checkmark20Regular).Width(12).Height(12).Foreground(Tokens.Green))
+                        .Padding(4)
+                        .CornerRadius(6)
+                        .Cursor(CursorShape.PointingHand)
+                        .TestId("edge-edit-commit-" + edge.Id)
+                        .OnPointerPressed(e =>
+                        {
+                            e.Handled = true;
+                            _state.CommitEditEdge(edge, _state.EditingEdgeDraft);
+                        }))
+                .Gap(4)
+                .Padding(6, 4)
+                .CornerRadius(10)
+                .Background(Tokens.PanelRaised)
+                .Border(1.4f, Tokens.Accent)
+                .Elevation(FluentElevation.Flyout)
+                .AlignItems(Align.Center)
+                .OnPointerPressed(e => e.Handled = true);
+        }
+        else
+        {
+            string label = AppState.FormatEdgeLabel(edge.Verb, edge.CustomLabel);
+            badge = Row(
+                    Row(
+                            Icon(edge.Verb.IconPath()).Width(12).Height(12).Foreground(tint),
+                            Text(label).FontSize(11).FontWeight(600).Foreground(tint))
+                        .Gap(5)
+                        .AlignItems(Align.Center)
+                        .TestId("edge-body-" + edge.Id)
+                        .OnDoubleClick(() => _state.BeginEditEdge(edge))
+                        .ToolTip(label + " · " + I18n.T("verb.double_click_edit")),
+                    Stack(Icon(FluentIcons.Dismiss20Regular).Width(10).Height(10).Foreground(Tokens.InkFaint))
+                        .Padding(3)
+                        .CornerRadius(999)
+                        .Hover(s => s.Background(Tokens.RedSoft))
+                        .TestId("edge-" + edge.Id)
+                        .OnPointerPressed(e =>
+                        {
+                            e.Handled = true;
+                            _state.RemoveEdge(edge);
+                        })
+                        .ToolTip(I18n.T("kitchen.remove_edge")))
                 .Gap(5)
                 .Padding(10, 4)
                 .CornerRadius(Tokens.RadiusChip)
@@ -118,34 +380,30 @@ public sealed partial class PrepScreen : Component
                 .Cursor(CursorShape.PointingHand)
                 .Hover(s => s
                     .Background(Tokens.PanelHover)
-                    .BorderColor(Tokens.Red)
+                    .BorderColor(Tokens.Accent)
                     .Transition(StyleProperties.Background | StyleProperties.BorderColor, MotionKit.Quick))
                 .Transition(StyleProperties.Background | StyleProperties.BorderColor, MotionKit.Quick)
-                .AlignItems(Align.Center)
-                .TestId("edge-" + edge.Id)
-                .OnPointerPressed(e =>
-                {
-                    e.Handled = true;
-                    _state.RemoveEdge(captured);
-                })
-                .ToolTip(verbName + " · " + I18n.T("kitchen.remove_edge"))
-                .At(Math.Max(8f, mid.X - 38f), Math.Max(8f, mid.Y - 14f));
-
-            badges.Add(badge);
+                .AlignItems(Align.Center);
         }
 
-        return Absolute(badges.ToArray()).Grow();
+            return badge
+                .Start(() =>
+                {
+                    _ = _state.LayoutVersion;
+                    return ComputeEdgeBadgeOrigin(edge).X;
+                })
+                .Top(() =>
+                {
+                    _ = _state.LayoutVersion;
+                    return ComputeEdgeBadgeOrigin(edge).Y;
+                })
+                .ZIndex(isEditing ? 1_500_000 : 1_000_000);
+        });
     }
 
     /// <summary>Inline icon verb menu popped at the wire midpoint immediately when releasing a dragged wire on a card.</summary>
-    private Node BuildInlineVerbPopover()
+    private Node BuildInlineVerbPopoverCard(PendingVerbChoice pending)
     {
-        _ = I18n.Culture;
-        _ = ThemeManager.CurrentId;
-
-        if (_state.PendingVerbPopover is not { } pending)
-            return Stack();
-
         var buttons = Verbs.All.Select(verb =>
         {
             Color tint = verb.AccentColor();
@@ -153,8 +411,8 @@ public sealed partial class PrepScreen : Component
             string perm = verb.IsReadOnly() ? I18n.T("verb.readonly") : I18n.T("verb.writable");
 
             return (Node)Stack(Icon(verb.IconPath()).Width(16).Height(16).Foreground(tint))
-                .Padding(8)
-                .CornerRadius(8)
+                .Padding(6)
+                .CornerRadius(7)
                 .Background(tint.WithAlpha(0.12f))
                 .Border(1, tint.WithAlpha(0.35f))
                 .Cursor(CursorShape.PointingHand)
@@ -172,23 +430,74 @@ public sealed partial class PrepScreen : Component
                     _state.CommitPendingWire(verb);
                 })
                 .ToolTip(name + " · " + perm);
-        }).ToArray();
+        }).ToList();
 
-        float popW = 292f;
+        // Plain "->" directional association button
+        buttons.Add(Stack(Text("->").FontSize(11).FontWeight(700).Foreground(Tokens.Ink))
+            .Padding(6, 5)
+            .CornerRadius(7)
+            .Background(Tokens.CanvasWell)
+            .Border(1, Tokens.StrokeSubtle)
+            .Cursor(CursorShape.PointingHand)
+            .Hover(s => s.Background(Tokens.PanelHover).BorderColor(Tokens.Accent))
+            .TestId("inline-verb-link")
+            .OnPointerPressed(e =>
+            {
+                e.Handled = true;
+                _state.CommitPendingWire(VerbKind.Link);
+            })
+            .ToolTip(I18n.T("verb.plain_hint")));
+
+        var customRow = Row(
+                TextField(() => _state.InlinePopoverCustomDraft, v => _state.InlinePopoverCustomDraft = v)
+                    .Placeholder(I18n.T("verb.custom_placeholder"))
+                    .FontSize(11)
+                    .Foreground(Tokens.Ink)
+                    .Background(Tokens.CanvasWell)
+                    .Border(1, Tokens.StrokeSubtle)
+                    .CornerRadius(7)
+                    .Padding(8, 4)
+                    .TestId("inline-verb-custom-input")
+                    .OnKeyDown(e =>
+                    {
+                        if (e.Kind == KeyEventKind.Down && e.Key == Key.Enter)
+                        {
+                            e.Handled = true;
+                            _state.CommitPendingWire(VerbKind.Custom, _state.InlinePopoverCustomDraft);
+                        }
+                        else if (e.Kind == KeyEventKind.Down && e.Key == Key.Escape)
+                        {
+                            e.Handled = true;
+                            _state.PendingVerbPopover = null;
+                        }
+                    })
+                    .Grow(),
+                W.IconButton(
+                        FluentIcons.Checkmark20Regular,
+                        I18n.T("verbs.custom"),
+                        () => _state.CommitPendingWire(VerbKind.Custom, _state.InlinePopoverCustomDraft),
+                        Tokens.Accent)
+                    .TestId("inline-verb-custom-commit"))
+            .Gap(5)
+            .AlignItems(Align.Center);
+
+        float popW = 288f;
         float x = Math.Max(12f, pending.MidX - (popW * 0.5f));
-        float y = Math.Max(12f, pending.MidY - 26f);
+        float y = Math.Max(12f, pending.MidY - 32f);
 
-        return Absolute(
-                Row(buttons)
-                    .Gap(6)
-                    .Padding(8)
-                    .CornerRadius(14)
-                    .Background(Tokens.PanelRaised)
-                    .Border(1.2f, Tokens.StrokeStrong)
-                    .Elevation(FluentElevation.Flyout)
-                    .AlignItems(Align.Center)
-                    .At(x, y))
-            .Grow();
+        return Column(
+                Row(buttons.ToArray()).Gap(4).AlignItems(Align.Center),
+                customRow)
+            .Gap(6)
+            .Width(popW)
+            .Padding(8)
+            .CornerRadius(14)
+            .Background(Tokens.PanelRaised)
+            .Border(1.2f, Tokens.StrokeStrong)
+            .Elevation(FluentElevation.Flyout)
+            .TestId("inline-verb-popover")
+            .At(x, y)
+            .ZIndex(2_000_000);
     }
 
     private Node ActionBar() =>
@@ -203,7 +512,14 @@ public sealed partial class PrepScreen : Component
                             .FontSize(11)
                             .Foreground(Tokens.InkMuted))
                     .Gap(8)
-                    .AlignItems(Align.Center),
+                    .AlignItems(Align.Center)
+                    .ToolTip(I18n.T("canvas.zoom_hint")),
+                Show(() => Math.Abs(_state.CanvasZoom - 1f) > 0.02f || Math.Abs(_state.CanvasPanX) > 4f || Math.Abs(_state.CanvasPanY) > 4f, () =>
+                    W.Pill(
+                        I18n.T("canvas.reset_view", (int)Math.Round(_state.CanvasZoom * 100f)),
+                        false,
+                        () => _state.ResetCanvasView(),
+                        Tokens.Accent).TestId("canvas-reset-view")),
                 Show(() => _state.PendingFromId is not null, () =>
                     W.Pill(I18n.T("kitchen.pick_second"), true, () =>
                     {
@@ -240,59 +556,78 @@ public sealed partial class PrepScreen : Component
             .AlignSelf(Align.Stretch)
             .AlignItems(Align.Center);
 
+    private bool CanFire => !_state.Running && (_state.Cards.Count > 0 || !string.IsNullOrWhiteSpace(_state.ShortIntent));
+
     private Node FireButton() =>
-        Stack(
-                Row(
-                        Icon(FluentIcons.Fire20Filled).Width(16).Height(16).Foreground(() => _state.Cards.Count > 0 && !_state.Running ? Color.White : Tokens.InkMuted),
-                        Text(I18n.T("kitchen.fire")).FontSize(13).FontWeight(600).Foreground(() => _state.Cards.Count > 0 && !_state.Running ? Color.White : Tokens.InkMuted))
-                    .Gap(7)
-                    .AlignItems(Align.Center))
-            .Padding(20, 9)
-            .CornerRadius(Tokens.RadiusChip)
-            .Background(() => _state.Cards.Count > 0 && !_state.Running ? Tokens.Fire : Tokens.PanelRaised)
-            .Border(1, () => _state.Cards.Count > 0 && !_state.Running ? Tokens.FireHover : Tokens.StrokeSubtle)
-            .Opacity(() => _state.Cards.Count > 0 && !_state.Running ? 1f : 0.6f)
-            .Cursor(() => _state.Cards.Count > 0 && !_state.Running, CursorShape.PointingHand, CursorShape.Arrow)
-            .Hover(s => s
-                .Background(Tokens.FireHover)
-                .Scale(1.02f)
-                .Transition(StyleProperties.Background | StyleProperties.Transform, MotionKit.Quick))
-            .Pressed(s => s
-                .Background(Tokens.FirePressed)
-                .Scale(0.96f)
-                .Transition(StyleProperties.Background | StyleProperties.Transform, MotionKit.Quick))
-            .FocusVisible(s => s.Ring(Tokens.FocusRing, 2f, 2f))
-            .Transition(StyleProperties.Background | StyleProperties.Transform | StyleProperties.Opacity, MotionKit.Quick)
-            .TestId("fire")
-            .OnPointerPressed(_ => Fire())
-            .OnKeyDown(e =>
-            {
-                if (e.Kind == KeyEventKind.Down && (e.Key == Key.Enter || e.Key == Key.Space))
+        Dynamic(() =>
+        {
+            _ = _state.Running;
+            _ = _state.Cards.Count;
+            _ = _state.ShortIntent;
+            bool ready = CanFire;
+            return Stack(
+                    Row(
+                            Icon(FluentIcons.Fire20Filled).Width(16).Height(16).Foreground(ready ? Color.White : Tokens.InkMuted),
+                            Text(I18n.T("kitchen.fire")).FontSize(13).FontWeight(600).Foreground(ready ? Color.White : Tokens.InkMuted))
+                        .Gap(7)
+                        .AlignItems(Align.Center))
+                .Padding(20, 9)
+                .CornerRadius(Tokens.RadiusChip)
+                .Background(ready ? Tokens.Fire : Tokens.PanelRaised)
+                .Border(1, ready ? Tokens.FireHover : Tokens.StrokeSubtle)
+                .Opacity(ready ? 1f : 0.7f)
+                .Cursor(ready ? CursorShape.PointingHand : CursorShape.Arrow)
+                .Hover(s => s
+                    .Background(ready ? Tokens.FireHover : Tokens.PanelHover)
+                    .Scale(ready ? 1.02f : 1f)
+                    .Transition(StyleProperties.Background | StyleProperties.Transform, MotionKit.Quick))
+                .Pressed(s => s
+                    .Background(ready ? Tokens.FirePressed : Tokens.PanelPressed)
+                    .Scale(ready ? 0.96f : 1f)
+                    .Transition(StyleProperties.Background | StyleProperties.Transform, MotionKit.Quick))
+                .FocusVisible(s => s.Ring(Tokens.FocusRing, 2f, 2f))
+                .Transition(StyleProperties.Background | StyleProperties.Transform | StyleProperties.Opacity, MotionKit.Quick)
+                .TestId("fire")
+                .OnPointerPressed(_ => Fire())
+                .OnKeyDown(e =>
                 {
-                    e.Handled = true;
-                    Fire();
-                }
-            })
-            .ToolTip(I18n.T("kitchen.fire"))
-            .TabStop(true);
+                    if (e.Kind == KeyEventKind.Down && (e.Key == Key.Enter || e.Key == Key.Space))
+                    {
+                        e.Handled = true;
+                        Fire();
+                    }
+                })
+                .ToolTip(I18n.T("kitchen.fire"))
+                .TabStop(true);
+        });
 
     private void Fire()
     {
-        if (_state.Running || _state.Cards.Count == 0)
+        if (_state.Running)
+        {
+            _state.Notify(I18n.T("toast.already_running"));
             return;
+        }
+
+        if (_state.Cards.Count == 0 && string.IsNullOrWhiteSpace(_state.ShortIntent))
+        {
+            _state.Notify(I18n.T("toast.need_input"));
+            return;
+        }
 
         _state.PendingVerbPopover = null;
+        _state.CancelEditEdge();
         _state.MarkCardsUsed();
         _state.Firing = true;
 
-        for (int i = 0; i < _cards.Count; i++)
-            _ = _cards[i].FlyAwayAsync(i);
+        int i = 0;
+        foreach (CountertopCard card in _state.Cards)
+        {
+            if (_cardViews.TryGetValue(card.Id, out CardView? view))
+                _ = view.FlyAwayAsync(i++);
+        }
 
-        string customGoal = _state.ShortIntent.Trim();
-        if (customGoal.Length > 0)
-            _state.Engine.StartCustom(customGoal);
-        else
-            _state.Engine.Start("mock.goal.tidy");
+        _state.Engine.Dispatch(_state.BuildDispatch());
 
         _ = CurtainAsync();
     }
@@ -301,14 +636,12 @@ public sealed partial class PrepScreen : Component
     {
         await Task.Delay(560, Unmounted);
         _state.Firing = false;
-        _state.KitchenOpen = false;
+        _state.RequestCloseKitchen();
     }
 
-    private void DrawCountertop(CanvasContext canvas)
+    private void DrawGrid(CanvasContext canvas)
     {
-        _ = _state.LayoutVersion;
         _ = ThemeManager.CurrentId;
-
         Size sz = canvas.Size;
         const float Step = 32f;
         Color dotColor = Tokens.GridDot;
@@ -317,8 +650,14 @@ public sealed partial class PrepScreen : Component
             for (float x = Step; x < sz.Width; x += Step)
                 canvas.FillCircle(new Point(x, y), 1.15f, dotColor);
         }
+    }
 
-        // Committed bezier verb edges.
+    private void DrawWires(CanvasContext canvas)
+    {
+        _ = _state.LayoutVersion;
+        _ = ThemeManager.CurrentId;
+
+        // Committed bezier verb edges with directional arrowheads & bidirectional curve separation.
         foreach (VerbEdge edge in _state.Edges)
         {
             CountertopCard? from = _state.FindCard(edge.FromId);
@@ -326,7 +665,7 @@ public sealed partial class PrepScreen : Component
             if (from is null || to is null)
                 continue;
 
-            (Point a, Point c1, Point c2, Point b) = ComputeEdgeCurve(from, to);
+            (Point a, Point c1, Point c2, Point b) = ComputeEdgeCurve(edge, from, to);
             DrawBezierWire(canvas, a, c1, c2, b, edge.Verb.AccentColor());
         }
 
@@ -337,7 +676,7 @@ public sealed partial class PrepScreen : Component
             CountertopCard? to = _state.FindCard(pending.ToId);
             if (from is not null && to is not null)
             {
-                (Point a, Point c1, Point c2, Point b) = ComputeEdgeCurve(from, to);
+                (Point a, Point c1, Point c2, Point b) = ComputeEdgeCurve(null, from, to);
                 DrawBezierWire(canvas, a, c1, c2, b, Tokens.Accent);
             }
         }
@@ -366,24 +705,66 @@ public sealed partial class PrepScreen : Component
         path.CubicTo(c1.X, c1.Y, c2.X, c2.Y, b.X, b.Y);
         canvas.StrokePath(path, color, 2.3f, StrokeJoin.Round, StrokeCap.Round);
 
-        canvas.FillCircle(a, 4f, color);
-        canvas.FillCircle(b, 5f, color);
+        canvas.FillCircle(a, 3.8f, color);
+
+        // Directional arrowhead pointing into target card at b along end tangent (b - c2).
+        float tx = b.X - c2.X;
+        float ty = b.Y - c2.Y;
+        float tLen = MathF.Sqrt((tx * tx) + (ty * ty));
+        if (tLen > 0.001f)
+        {
+            float ux = tx / tLen;
+            float uy = ty / tLen;
+            float px = -uy;
+            float py = ux;
+            const float ArrowLen = 11f;
+            const float ArrowHalfW = 5.2f;
+            var wing1 = new Point(b.X - (ux * ArrowLen) + (px * ArrowHalfW), b.Y - (uy * ArrowLen) + (py * ArrowHalfW));
+            var wing2 = new Point(b.X - (ux * ArrowLen) - (px * ArrowHalfW), b.Y - (uy * ArrowLen) - (py * ArrowHalfW));
+            var arrow = canvas.NewPath();
+            arrow.MoveTo(b.X, b.Y);
+            arrow.LineTo(wing1.X, wing1.Y);
+            arrow.LineTo(wing2.X, wing2.Y);
+            arrow.Close();
+            canvas.FillPath(arrow, color);
+        }
+        else
+        {
+            canvas.FillCircle(b, 5f, color);
+        }
     }
 
-    private static (Point A, Point C1, Point C2, Point B) ComputeEdgeCurve(CountertopCard from, CountertopCard to)
+    private (Point A, Point C1, Point C2, Point B) ComputeEdgeCurve(VerbEdge? edge, CountertopCard from, CountertopCard to)
     {
         float fromW = AppState.ComputeCardWidth(from.AspectRatio);
         float toW = AppState.ComputeCardWidth(to.AspectRatio);
         float fromCenterX = from.X + (fromW * 0.5f);
         float toCenterX = to.X + (toW * 0.5f);
 
-        // Attach to right->left when flowing left-to-right, or left->right when reversed so curves never cross through cards.
+        bool hasReverse = edge is not null && _state.Edges.Any(e => e.FromId == edge.ToId && e.ToId == edge.FromId);
+        int sameDirIndex = 0;
+        int sameDirCount = 1;
+        if (edge is not null)
+        {
+            var sameDir = _state.Edges.Where(e => e.FromId == edge.FromId && e.ToId == edge.ToId).ToList();
+            sameDirCount = Math.Max(1, sameDir.Count);
+            sameDirIndex = Math.Max(0, sameDir.IndexOf(edge));
+        }
+
+        // Separate bidirectional loopback wires (A->B arches above, B->A arches below) and parallel wires.
+        float biOffset = 0f;
+        if (hasReverse && edge is not null)
+            biOffset = string.CompareOrdinal(edge.FromId, edge.ToId) < 0 ? -34f : 34f;
+        float parallelOffset = (sameDirIndex - ((sameDirCount - 1) * 0.5f)) * 28f;
+        float totalBowY = biOffset + parallelOffset;
+        float portShiftY = hasReverse ? (biOffset < 0 ? -12f : 12f) : (parallelOffset * 0.3f);
+
         bool forward = toCenterX >= fromCenterX;
-        var a = new Point(forward ? from.X + fromW : from.X, from.Y + (CardView.Height * 0.5f));
-        var b = new Point(forward ? to.X : to.X + toW, to.Y + (CardView.Height * 0.5f));
+        var a = new Point(forward ? from.X + fromW : from.X, from.Y + (CardView.Height * 0.5f) + portShiftY);
+        var b = new Point(forward ? to.X : to.X + toW, to.Y + (CardView.Height * 0.5f) + portShiftY);
         float span = Math.Max(54f, Math.Abs(b.X - a.X) * 0.46f);
-        var c1 = new Point(forward ? a.X + span : a.X - span, a.Y);
-        var c2 = new Point(forward ? b.X - span : b.X + span, b.Y);
+        var c1 = new Point(forward ? a.X + span : a.X - span, a.Y + totalBowY);
+        var c2 = new Point(forward ? b.X - span : b.X + span, b.Y + totalBowY);
         return (a, c1, c2, b);
     }
 
@@ -397,258 +778,5 @@ public sealed partial class PrepScreen : Component
         return new Point(
             (uuu * p0.X) + (3f * uu * t * p1.X) + (3f * u * tt * p2.X) + (ttt * p3.X),
             (uuu * p0.Y) + (3f * uu * t * p1.Y) + (3f * u * tt * p2.Y) + (ttt * p3.Y));
-    }
-}
-
-/// <summary>
-/// A visual-first countertop card whose width follows its preview's true aspect ratio (uniform height).
-/// Dragging updates <see cref="Node.AbsoluteStart"/> / <see cref="Node.AbsoluteTop"/> directly in countertop space
-/// so repeated drags stay 100% locked to the pointer, while the right-edge port drags out a live bezier wire.
-/// </summary>
-public sealed partial class CardView : Component
-{
-    public const float PreviewHeight = 96f;
-    public const float Height = 148f;
-
-    private readonly AppState _state;
-    private readonly CountertopCard _card;
-    private readonly int _index;
-    private readonly Func<Rect> _getCountertopBounds;
-    private readonly Animated<float> _flyX = Animated.Create(0f);
-    private readonly Animated<float> _flyY = Animated.Create(0f);
-    private readonly Animated<float> _scale = Animated.Create(0.92f);
-    private readonly Animated<float> _fade = Animated.Create(0f);
-
-    private bool _dragged;
-    private bool _dragging;
-    private float _dragBaseX;
-    private float _dragBaseY;
-    private Point _dragStartWinPos;
-
-    public CardView(AppState state, CountertopCard card, int index, Func<Rect> getCountertopBounds)
-    {
-        _state = state;
-        _card = card;
-        _index = index;
-        _getCountertopBounds = getCountertopBounds;
-    }
-
-    protected override Node Build()
-    {
-        _ = EnterAsync();
-
-        float cardWidth = AppState.ComputeCardWidth(_card.AspectRatio);
-        float previewW = cardWidth - 16f;
-
-        // Wire port handle mounted cleanly on the right edge of the card.
-        var wirePort = Stack(Icon(FluentIcons.PlugConnected20Filled).Width(11).Height(11).Foreground(Color.White)
-                .AlignSelf(Align.Center, Align.Center))
-            .Width(22)
-            .Height(22)
-            .CornerRadius(11)
-            .Background(Tokens.Accent)
-            .Border(2, Tokens.PanelRaised)
-            .Elevation(FluentElevation.Control)
-            .Cursor(CursorShape.Crosshair)
-            .Hover(s => s
-                .Background(Tokens.AccentHover)
-                .Scale(1.18f)
-                .Transition(StyleProperties.Background | StyleProperties.Transform, MotionKit.Quick))
-            .Transition(StyleProperties.Background | StyleProperties.Transform, MotionKit.Quick)
-            .TestId("port-" + _card.Id)
-            .OnPointerPressed(e => e.Handled = true)
-            .Draggable(OnWireDrag, threshold: 2)
-            .ToolTip(I18n.T("kitchen.wire_port"))
-            .At(cardWidth - 11f, (Height * 0.5f) - 11f);
-
-        var body = Column(
-                Stack(
-                        _card.PreviewImage is { } preview
-                            ? (Node)Image(preview).Stretch(Stretch.UniformToFill).Width(previewW).Height(PreviewHeight)
-                            : Canvas(c => Thumbnails.Paint(c, _card.Kind, _card.Title, Thumbnails.TintFor(_card.Id + _card.Title), _card.BodyPreview))
-                                .Width(previewW)
-                                .Height(PreviewHeight),
-                        Stack(Icon(FluentIcons.Dismiss20Regular).Width(11).Height(11).Foreground(Tokens.Ink))
-                            .Padding(4)
-                            .CornerRadius(999)
-                            .Background(Tokens.PanelRaised.WithAlpha(0.88f))
-                            .Border(1, Tokens.StrokeSubtle)
-                            .Cursor(CursorShape.PointingHand)
-                            .Hover(s => s
-                                .Background(Tokens.Red)
-                                .Foreground(Color.White)
-                                .Transition(StyleProperties.Background, MotionKit.Quick))
-                            .Transition(StyleProperties.Background, MotionKit.Quick)
-                            .AlignSelf(Align.End, Align.Start)
-                            .OnPointerPressed(e =>
-                            {
-                                e.Handled = true;
-                                _state.RemoveCard(_card);
-                            })
-                            .ToolTip(I18n.T("kitchen.remove_card")))
-                    .Width(previewW)
-                    .Height(PreviewHeight)
-                    .CornerRadius(7)
-                    .Border(1, Tokens.StrokeSubtle)
-                    .Clip(),
-                Row(
-                        Icon(IconOf(_card.Source)).Width(12).Height(12).Foreground(Tokens.InkMuted),
-                        Text(_card.Title).FontSize(11).FontWeight(600).Foreground(Tokens.Ink).MaxLines(1).MaxWidth(previewW - 22f))
-                    .Gap(5)
-                    .MaxWidth(previewW)
-                    .Clip()
-                    .AlignItems(Align.Center))
-            .Width(cardWidth)
-            .Height(Height)
-            .Padding(8)
-            .Gap(7)
-            .CornerRadius(Tokens.RadiusCard)
-            .Background(Tokens.PanelRaised)
-            .Border(1.5f, Tokens.StrokeSubtle)
-            .Elevation(FluentElevation.Card)
-            .Style(() =>
-            {
-                bool isWireTarget = _state.WiringHoverCardId == _card.Id;
-                bool isPendingSrc = _state.PendingFromId == _card.Id || _state.WiringFromCardId == _card.Id;
-                Color border = isWireTarget ? Tokens.Green : isPendingSrc ? Tokens.Accent : Tokens.StrokeSubtle;
-                return new Style().BorderColor(border);
-            })
-            .Cursor(() => _dragging, CursorShape.Grabbing, CursorShape.Grab)
-            .TestId("card-" + _card.Id)
-            .TabStop(true)
-            .FocusVisible(s => s.Ring(Tokens.FocusRing, 2f, 2f))
-            .OnPointerPressed(_ => _dragged = false)
-            .Draggable(OnCardDrag, threshold: 4)
-            .OnPointerReleased(_ =>
-            {
-                if (_dragged)
-                {
-                    _dragged = false;
-                    return;
-                }
-
-                _state.ClickCard(_card);
-            })
-            .OnKeyDown(e =>
-            {
-                if (e.Kind == KeyEventKind.Down && (e.Key == Key.Delete || e.Key == Key.Backspace))
-                {
-                    e.Handled = true;
-                    _state.RemoveCard(_card);
-                }
-                else if (e.Kind == KeyEventKind.Down && (e.Key == Key.Enter || e.Key == Key.Space))
-                {
-                    e.Handled = true;
-                    _state.ClickCard(_card);
-                }
-            })
-            .Hover(s => s
-                .Background(Tokens.PanelHover)
-                .BorderColor(Tokens.StrokeStrong)
-                .Transition(StyleProperties.Background | StyleProperties.BorderColor, MotionKit.Quick))
-            .Transition(StyleProperties.Background | StyleProperties.BorderColor, MotionKit.Quick)
-            .ToolTip(_card.Title + (_card.Subtitle.Length > 0 ? " · " + _card.Subtitle : string.Empty))
-            .At(0, 0);
-
-        return Absolute(body, wirePort)
-            .Width(cardWidth + 12f)
-            .Height(Height)
-            .Style(() => new Style()
-                .Translate(_flyX.Value, _flyY.Value)
-                .Scale(_scale.Value)
-                .Opacity(_fade.Value));
-    }
-
-    private async Task EnterAsync()
-    {
-        _ = _fade.AnimateTo(1f, MotionKit.Quick);
-        await _scale.AnimateTo(1f, MotionKit.Pop);
-    }
-
-    private static VectorPath IconOf(CardSource source) => source switch
-    {
-        CardSource.Window => FluentIcons.Window20Regular,
-        CardSource.Step => FluentIcons.Branch20Regular,
-        _ => FluentIcons.Document20Regular,
-    };
-
-    private void OnCardDrag(DragEventArgs e)
-    {
-        switch (e.Phase)
-        {
-            case DragPhase.Started:
-                _dragged = true;
-                _dragging = true;
-                _dragBaseX = _card.X;
-                _dragBaseY = _card.Y;
-                _dragStartWinPos = e.WindowPosition;
-                _state.BringToFront(_card);
-                this.ZIndex(_card.ZOrder);
-                _ = _scale.AnimateTo(1.03f, MotionKit.Quick);
-                break;
-
-            case DragPhase.Moved:
-                _dragged = true;
-                float dx = e.WindowPosition.X - _dragStartWinPos.X;
-                float dy = e.WindowPosition.Y - _dragStartWinPos.Y;
-                Rect bounds = _getCountertopBounds();
-                float cardW = AppState.ComputeCardWidth(_card.AspectRatio);
-                float maxX = bounds.Width > cardW + 24f ? bounds.Width - cardW - 12f : 4000f;
-                float maxY = bounds.Height > Height + 24f ? bounds.Height - Height - 12f : 2400f;
-
-                float nx = Math.Clamp(_dragBaseX + dx, 8f, maxX);
-                float ny = Math.Clamp(_dragBaseY + dy, 8f, maxY);
-                _card.X = nx;
-                _card.Y = ny;
-                this.AbsoluteStart = nx;
-                this.AbsoluteTop = ny;
-                _state.LayoutVersion++;
-                break;
-
-            case DragPhase.Ended:
-            case DragPhase.Cancelled:
-                _dragging = false;
-                _ = _scale.AnimateTo(1f, MotionKit.Pop);
-                break;
-        }
-    }
-
-    private void OnWireDrag(DragEventArgs e)
-    {
-        Rect area = _getCountertopBounds();
-        float tipX = e.WindowPosition.X - area.X;
-        float tipY = e.WindowPosition.Y - area.Y;
-
-        switch (e.Phase)
-        {
-            case DragPhase.Started:
-                _state.BeginWire(_card, tipX, tipY);
-                break;
-            case DragPhase.Moved:
-                _state.UpdateWire(tipX, tipY);
-                break;
-            case DragPhase.Ended:
-                _state.EndWire(tipX, tipY);
-                break;
-            case DragPhase.Cancelled:
-                _state.WiringFromCardId = null;
-                _state.WiringHoverCardId = null;
-                _state.LayoutVersion++;
-                break;
-        }
-    }
-
-    /// <summary>Staggered spring hop toward the bottom-right pet before lifting the curtain.</summary>
-    public async Task FlyAwayAsync(int index)
-    {
-        await Task.Delay(TimeSpan.FromMilliseconds(index * 55), Unmounted);
-        _ = _scale.AnimateTo(1.08f, MotionKit.Quick);
-        await _flyY.AnimateTo(-38f, MotionKit.Quick);
-
-        _ = _scale.AnimateTo(0.42f, MotionKit.Leave);
-        _ = _fade.AnimateTo(0f, MotionKit.Leave);
-        Task moveX = _flyX.AnimateTo(560f + (index * 24f), MotionKit.Pop);
-        Task moveY = _flyY.AnimateTo(340f, MotionKit.Pop);
-        await Task.WhenAll(moveX, moveY);
     }
 }

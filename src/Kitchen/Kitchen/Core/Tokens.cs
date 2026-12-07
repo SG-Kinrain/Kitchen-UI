@@ -58,9 +58,12 @@ public static class Tokens
 
     // ---- Measures ----
     public const float RadiusPanel = 14f;
+    public const float RadiusCardPanel = 20f;
     public const float RadiusCard = 10f;
     public const float RadiusChip = 999f;
     public const float RailWidth = 64f;
+    public const float RightPanelWidth = 292f;
+    public const float RightDockWidth = 48f;
     public const float TopBarHeight = 146f;
     public const float WindowThumbHeight = 88f;
     public const float TrayHeight = 186f;

@@ -67,6 +67,7 @@ public sealed partial class PetView : Component
 
     protected override Node Build()
     {
+        _state.UiSync ??= SynchronizationContext.Current;
         _ = FloatIdleAsync();
         _ = InitializePetWindowAsync();
 
@@ -74,7 +75,7 @@ public sealed partial class PetView : Component
         {
             _ = ThemeManager.CurrentId;
             return Absolute(
-                    Show(() => _state.Bubble.Length > 0, Bubble).At(28, 6),
+                    Show(() => !_state.KitchenOpen && _state.Bubble.Length > 0, Bubble).At(28, 6),
                     Stack(
                             Canvas(DrawHaloAndShadow).Width(PetBox).Height(PetBox),
                             _petSprite is { } sprite
@@ -108,20 +109,26 @@ public sealed partial class PetView : Component
                         })
                         .OnKeyDown(OnKeyDown)
                         .ToolTip(I18n.T("pets.kitchen")),
-                    KitchenWindow())
+                    KitchenWindow(),
+                    SpotlightWindow())
                 .Width(WindowWidth)
                 .Height(WindowHeight)
                 .Theme(Tokens.Variant)
+                .Shortcut(new KeyChord(Key.Escape), () => { if (_state.SpotlightOpen) _state.DismissSpotlight(); else _state.RequestCloseKitchen(); })
                 .OnKeyDown(OnKeyDown);
         });
     }
 
     private void ToggleKitchen()
     {
-        bool opening = !_state.KitchenOpen;
-        if (opening)
-            _state.RefreshDesktopWindows(includeThumbnails: true);
-        _state.KitchenOpen = opening;
+        if (_state.KitchenOpen)
+        {
+            _state.RequestCloseKitchen();
+        }
+        else
+        {
+            _state.OpenKitchen();
+        }
         _ = HopAsync();
     }
 
@@ -140,15 +147,7 @@ public sealed partial class PetView : Component
             foreach (var file in files.Take(8))
             {
                 string path = file.LocalPath ?? file.Name;
-                string name = Path.GetFileName(path);
-                bool isImg = name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase);
-
-                ImageSource? preview = isImg && File.Exists(path) ? ImageSource.File(path) : null;
-                _state.AddSnapshot(isImg ? SnapshotKind.Image : SnapshotKind.File, name, path, preview);
+                _state.AddDroppedFile(path, Path.GetFileName(path));
             }
 
             _state.Bubble = I18n.T("pet.pasted", Path.GetFileName(files[0].LocalPath ?? files[0].Name));
@@ -187,10 +186,13 @@ public sealed partial class PetView : Component
             return;
         }
 
-        if (e.Key == Key.Escape && _state.KitchenOpen)
+        if (e.Key == Key.Escape && (_state.SpotlightOpen || _state.KitchenOpen))
         {
             e.Handled = true;
-            _state.KitchenOpen = false;
+            if (_state.SpotlightOpen)
+                _state.DismissSpotlight();
+            else
+                _state.RequestCloseKitchen();
         }
     }
 
@@ -266,7 +268,18 @@ public sealed partial class PetView : Component
                                 {
                                     _state.Engine.ResolveYellow(allow: true);
                                     _state.Notify(I18n.T("toast.allowed"));
-                                }, Tokens.Green)))
+                                }, Tokens.Green)),
+                            Show(() => _state.Traffic == TrafficLight.Red, () => Row(
+                                W.Pill(I18n.T("pet.allow"), true, () =>
+                                {
+                                    _state.Engine.ResolveRed(allow: true);
+                                    _state.Notify(I18n.T("toast.allowed"));
+                                }, Tokens.Green).TestId("pet-approve"),
+                                W.Pill(I18n.T("traffic.stop_now"), false, () =>
+                                {
+                                    _state.Engine.ResolveRed(allow: false);
+                                    _state.Notify(I18n.T("toast.aborted"));
+                                }, Tokens.Red).TestId("pet-deny")).Gap(4)))
                         .Gap(6)
                         .AlignItems(Align.Center)))
                 .Padding(12)
@@ -309,18 +322,29 @@ public sealed partial class PetView : Component
             () => _state.KitchenOpen,
             new Window(I18n.T("kitchen.title"), new Size(1280, 820), () => new KitchenView(_state))
             {
-                Backdrop = new Backdrop
-                {
-                    Windows = WindowsBackdrop.Acrylic,
-                    MacOS = MacBackdrop.VisualEffect(MacVisualEffectMaterial.Popover),
-                    Linux = LinuxBackdrop.Blur,
-                },
+                Backdrop = Backdrop.Transparent,
                 Background = Color.Transparent,
                 TitleBar = TitleBarStyle.Custom,
                 AlwaysOnTop = true,
                 State = WindowState.FullScreen,
+                Hidden = true,
             },
             closed: () => _state.KitchenOpen = false);
+
+    private Node SpotlightWindow() =>
+        ShowWindow(
+            () => _state.SpotlightOpen,
+            new Window(I18n.T("spotlight.title"), new Size(1280, 820), () => new SpotlightView(_state))
+            {
+                Backdrop = Backdrop.Transparent,
+                Background = Color.Transparent,
+                TitleBar = TitleBarStyle.Custom,
+                AlwaysOnTop = true,
+                ShowInactive = true,
+                State = WindowState.FullScreen,
+                Hidden = true,
+            },
+            closed: () => _state.SpotlightOpen = false);
 
     private void OnDrag(DragEventArgs e)
     {
@@ -428,16 +452,48 @@ public sealed partial class PetView : Component
     /// </summary>
     private async Task InitializePetWindowAsync()
     {
-        await Task.Delay(120, Unmounted);
-        nint handle = AppWindow.Of(this)?.NativeHandle ?? 0;
+        nint handle = 0;
+        for (int i = 0; i < 100 && !Unmounted.IsCancellationRequested; i++)
+        {
+            handle = AppWindow.Of(this)?.NativeHandle ?? 0;
+            if (handle != 0)
+                break;
+            await Task.Delay(4, Unmounted);
+        }
         if (handle == 0)
             return;
 
-        _state.Desktop.TryApplyFramelessOverlay(handle, hideFromTaskbar: true);
+        _state.PetHandle = handle;
+        _state.Desktop.TryDisableWindowTransitions(handle);
+        _state.Desktop.TryApplyFramelessOverlay(handle, hideFromTaskbar: true, noActivate: true);
+        _state.Desktop.TrySetAlwaysOnTop(handle, true);
 
+        int clipTick = 0;
+        bool lastRegionClipped = false;
         while (!Unmounted.IsCancellationRequested)
         {
             await Task.Delay(33, Unmounted);
+            bool shouldClip = _state.KitchenOpen && !_dragging;
+            if (shouldClip != lastRegionClipped)
+            {
+                lastRegionClipped = shouldClip;
+                _ = _state.Desktop.TrySetEllipticRegion(
+                    handle,
+                    PetLeft + 10f,
+                    PetTop + 10f,
+                    PetLeft + PetBox - 10f,
+                    PetTop + PetBox - 10f,
+                    clear: !shouldClip);
+            }
+            if (++clipTick >= 8)
+            {
+                clipTick = 0;
+                try { _state.CaptureClipboardIfChanged(notify: false); } catch { }
+            }
+            if (_state.KitchenOpen && _state.KitchenHandle != 0)
+                _state.Desktop.TryEnsureWindowAbove(handle, _state.KitchenHandle);
+            if (_state.SpotlightOpen && _state.SpotlightHandle != 0)
+                _state.Desktop.TryEnsureWindowAbove(handle, _state.SpotlightHandle);
             if (_dragging)
             {
                 SetClickThrough(handle, false);
@@ -462,9 +518,9 @@ public sealed partial class PetView : Component
             float petCy = PetTop + (PetBox / 2f);
             float dx = lx - petCx;
             float dy = ly - petCy;
-            bool overPet = (dx * dx) + (dy * dy) <= 68f * 68f;
+            bool overPet = (dx * dx) + (dy * dy) <= 54f * 54f;
 
-            bool overBubble = _state.Bubble.Length > 0
+            bool overBubble = !_state.KitchenOpen && _state.Bubble.Length > 0
                 && lx >= 24f && lx <= 316f
                 && ly >= 4f && ly <= 162f;
 

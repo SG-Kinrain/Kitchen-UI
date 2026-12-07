@@ -1,6 +1,7 @@
 using Fuju;
 using Fuju.Imaging;
 using Kitchen.Core;
+using Kitchen.Platform;
 using Kitchen.Views;
 using static Fuju.UI;
 
@@ -10,7 +11,7 @@ namespace Kitchen;
 [Main]
 public sealed class MainApp : App
 {
-    private readonly AppState _state = new();
+    private readonly AppState _state = new(seedMockData: !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KITCHEN_UI_DEMO")));
     private TrayIcon? _tray;
 
     /// <summary>
@@ -18,6 +19,16 @@ public sealed class MainApp : App
     /// </summary>
     protected override void OnStarted()
     {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            KitchenLog.Error("UnhandledException", $"IsTerminating={e.IsTerminating}", e.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+            KitchenLog.Error("UnobservedTask", "Unobserved task exception", e.Exception);
+
+        KitchenLog.Info(
+            "Startup",
+            $"Kitchen started. OS={Environment.OSVersion}, Backend={_state.ActiveBackend}, Project={_state.ProjectDirectory}, WebView2Available={WebView2EnvironmentHost.IsAvailableOnSystem()}");
+
+        _state.UiSync ??= SynchronizationContext.Current;
         _tray = new TrayIcon
         {
             Icon = ImageSource.File("Assets/icon.png"),
@@ -26,22 +37,59 @@ public sealed class MainApp : App
             [
                 MenuFlyoutItem(I18n.T("tray.open_kitchen"), () =>
                 {
-                    _state.RefreshDesktopWindows(includeThumbnails: true);
-                    _state.KitchenOpen = true;
+                    _state.OpenKitchen();
                 }),
                 MenuFlyoutItem(I18n.T("tray.refresh_windows"), () => _state.RefreshDesktopWindows(includeThumbnails: true)),
                 MenuFlyoutItem(I18n.T("tray.toggle_theme"), () => ThemeManager.Cycle()),
                 MenuFlyoutItem(I18n.T("tray.toggle_lang"), () => I18n.Toggle()),
+                MenuFlyoutItem(I18n.T("tray.toggle_engine"), () => _state.ToggleEngine()),
+                MenuFlyoutItem(I18n.T("tray.preview_spotlight"), () =>
+                {
+                    _state.RefreshDesktopWindows(includeThumbnails: false);
+                    _state.PreviewSpotlightGuide();
+                }),
+                MenuFlyoutItem(I18n.T("tray.open_logs"), () =>
+                {
+                    Directory.CreateDirectory(KitchenLog.LogDirectory);
+                    _ = _state.Desktop.TryRevealPath(File.Exists(KitchenLog.LogFilePath) ? KitchenLog.LogFilePath : KitchenLog.LogDirectory);
+                }),
                 MenuFlyoutSeparator(),
-                MenuFlyoutItem(I18n.T("tray.quit"), () => App.Current.Quit()),
+                MenuFlyoutItem(I18n.T("tray.quit"), () =>
+                {
+                    KitchenLog.Info("Shutdown", "Quit requested from tray");
+                    _state.DisposeEngines();
+                    App.Current.Quit();
+                }),
             ],
             Activated = () =>
             {
-                _state.RefreshDesktopWindows(includeThumbnails: true);
-                _state.KitchenOpen = !_state.KitchenOpen;
+                if (_state.KitchenOpen)
+                {
+                    _state.RequestCloseKitchen();
+                    return;
+                }
+                _state.OpenKitchen();
             },
             KeepsApplicationRunning = true,
         };
+
+        SynchronizationContext? uiSync = SynchronizationContext.Current;
+        _ = _state.Desktop.TryRegisterHotkey("Ctrl+Shift+K", () =>
+        {
+            void Toggle()
+            {
+                if (_state.KitchenOpen)
+                {
+                    _state.RequestCloseKitchen();
+                    return;
+                }
+                _state.OpenKitchen();
+            }
+            if (uiSync is not null)
+                uiSync.Post(_ => Toggle(), null);
+            else
+                Toggle();
+        });
     }
 
     /// <inheritdoc/>
@@ -50,7 +98,10 @@ public sealed class MainApp : App
         I18n.Use(I18n.Culture);
         string demo = Environment.GetEnvironmentVariable("KITCHEN_UI_DEMO") ?? string.Empty;
         if (demo.Length == 0)
+        {
             _state.RefreshDesktopWindows(includeThumbnails: true);
+            _state.RefreshSystemSnapshots(includeClipboard: true);
+        }
 
         if (demo == "2")
         {

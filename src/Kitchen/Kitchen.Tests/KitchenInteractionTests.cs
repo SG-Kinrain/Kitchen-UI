@@ -94,4 +94,76 @@ public sealed class KitchenInteractionTests
             Assert.AreEqual(0, state.ScreenIndex, "back on the prep screen");
         }
     }
+
+    [TestMethod]
+    public void FiringWithOnlyIntentWorksAndEmptyFireShowsToast()
+    {
+        (AppState state, UITest ui) = Open();
+        using (ui)
+        {
+            ui.Click(ui.FindByTestId("fire"));
+            ui.RunUntilIdle();
+            Assert.IsFalse(state.Running);
+            Assert.IsTrue(state.Toast.Length > 0, "empty fire should prompt the user");
+
+            state.ShortIntent = "Check logs";
+            ui.RunUntilIdle();
+            ui.Click(ui.FindByTestId("fire"));
+            ui.RunUntil(() => state.Running, TimeSpan.FromSeconds(4));
+            Assert.IsTrue(state.Running, "intent alone should allow firing");
+        }
+    }
+
+    [TestMethod]
+    public void FiringAfterEditingCardNoteWorksCleanly()
+    {
+        (AppState state, UITest ui) = Open();
+        using (ui)
+        {
+            ui.Click(ui.FindByTestId("snap-" + state.Snapshots[0].Id));
+            ui.RunUntilIdle();
+            Node note = ui.FindByTestId("note-" + state.Cards[0].Id);
+            ui.Click(note);
+            ui.Type("hello");
+            ui.RunUntilIdle();
+            Node fire = ui.FindByTestId("fire");
+            ui.Click(fire);
+            ui.RunUntil(() => state.Running, TimeSpan.FromSeconds(4));
+            Assert.IsTrue(state.Running);
+        }
+    }
+
+    [TestMethod]
+    public void AgentPanelSwitchesBackendsAndManagesSessions()
+    {
+        var state = new AppState() { KitchenOpen = true };
+        using UITest ui = UITest.Mount(() => new KitchenView(state), new Size(1280, 820));
+        ui.RunUntilIdle();
+
+        ui.Click(ui.FindByTestId("agent-panel-toggle"));
+        ui.RunUntilIdle();
+        Assert.IsTrue(state.AgentPanelOpen);
+        Assert.IsNotNull(ui.FindByTestId("agent-panel"));
+
+        ui.Click(ui.FindByTestId("backend-tcode"));
+        ui.RunUntilIdle();
+        Assert.AreEqual(AgentBackendKind.Tcode, state.ActiveBackend);
+
+        ui.Click(ui.FindByTestId("backend-mock"));
+        ui.RunUntilIdle();
+        Assert.AreEqual(AgentBackendKind.Mock, state.ActiveBackend);
+        Assert.IsTrue(state.Sessions.Count >= 2);
+
+        ui.Click(ui.FindByTestId("session-use-" + state.Sessions[0].Id));
+        ui.RunUntilIdle();
+        Assert.AreEqual(state.Sessions[0].Id, state.Engine.ActiveSessionId);
+
+        ui.Click(ui.FindByTestId("session-new"));
+        ui.RunUntilIdle();
+        Assert.IsNull(state.Engine.ActiveSessionId);
+
+        Assert.IsTrue(ui.Press(Key.Escape));
+        Assert.IsFalse(state.AgentPanelOpen, "Esc closes agent panel first");
+        Assert.IsTrue(state.KitchenOpen, "kitchen stays open after closing panel");
+    }
 }

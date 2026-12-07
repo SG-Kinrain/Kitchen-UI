@@ -145,4 +145,27 @@ public static class W
     /// <summary>A hairline divider.</summary>
     public static StackLayout Hairline(float width) =>
         Stack().Width(width).Height(1).Background(Tokens.StrokeSubtle);
+
+    /// <summary>A horizontal scroll container that smoothly turns vertical mouse-wheel input into horizontal scrolling.</summary>
+    public static ScrollViewNode HorizontalScroll(Node content)
+    {
+        ScrollViewNode? scroller = null;
+        scroller = ScrollView(content, ScrollAxes.Horizontal)
+            .ScrollBars(true)
+            .OnScroll(e =>
+            {
+                if (e.Handled || scroller is null)
+                    return;
+                if ((e.Modifiers & (KeyModifiers.Control | KeyModifiers.Shift)) != 0)
+                    return;
+                if (Math.Abs(e.DeltaX) >= 0.01f || Math.Abs(e.DeltaY) < 0.01f)
+                    return;
+                if (scroller.MaxScrollOffset.X <= 0f)
+                    return;
+
+                scroller.ScrollBy(e.DeltaY, 0f, animate: !e.IsPrecise);
+                e.Handled = true;
+            });
+        return scroller;
+    }
 }

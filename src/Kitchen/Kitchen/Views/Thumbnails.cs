@@ -89,7 +89,7 @@ public static class Thumbnails
                 canvas.FillCircle(new Point(22f, barH * 0.5f), 2.3f, Tokens.Green.WithAlpha(0.75f));
                 canvas.FillRoundedRect(new Rect(30f, 3.5f, Math.Max(24f, w - 38f), barH - 7f), new CornerRadii(4f), paper);
 
-                string urlText = string.IsNullOrWhiteSpace(body) ? title : body;
+                string urlText = string.IsNullOrWhiteSpace(body) ? "tab://" + title : body;
                 string host = urlText.Replace("https://", string.Empty).Replace("http://", string.Empty);
                 int urlMax = Math.Max(8, (int)((w - 44f) / 5.5f));
                 if (host.Length > urlMax)
@@ -102,6 +102,21 @@ public static class Thumbnails
                 canvas.DrawText(pageTitle, new Point(13f, barH + 11f), textInk, 10f, 600);
                 canvas.FillRoundedRect(new Rect(8f, barH + h * 0.44f, w * 0.62f, 5f), new CornerRadii(2.5f), barMuted);
                 canvas.FillRoundedRect(new Rect(8f, barH + h * 0.58f, w * 0.44f, 5f), new CornerRadii(2.5f), barMuted);
+                break;
+
+            case SnapshotKind.Folder:
+                // Win11-style yellow/amber folder icon preview with crisp tab & folder body.
+                float fw = Math.Min(w * 0.56f, h * 0.86f);
+                float fh = fw * 0.72f;
+                float fx = (w - fw) * 0.5f;
+                float fy = ((h - fh) * 0.5f) + 2f;
+                Color tabColor = Color.Argb(0xFFE09F1F);
+                Color frontColor = Color.Argb(0xFFF6C244);
+                Color innerSheet = dark ? Color.Argb(0xFFE9EDF5) : Color.White;
+                canvas.FillRoundedRect(new Rect(fx, fy - (fh * 0.14f), fw * 0.44f, fh * 0.34f), new CornerRadii(5f), tabColor);
+                canvas.FillRoundedRect(new Rect(fx + (fw * 0.08f), fy - (fh * 0.05f), fw * 0.84f, fh * 0.30f), new CornerRadii(3f), innerSheet);
+                canvas.FillRoundedRect(new Rect(fx, fy, fw, fh), new CornerRadii(6f), frontColor);
+                canvas.FillRoundedRect(new Rect(fx + 6f, fy + fh - 9f, fw * 0.42f, 3.5f), new CornerRadii(1.75f), Color.Argb(0x55734E00));
                 break;
 
             case SnapshotKind.File:
@@ -148,7 +163,7 @@ public static class Thumbnails
     }
 
     /// <summary>Paints a clean OS-window fallback preview when PrintWindow has no bitmap.</summary>
-    public static void PaintWindow(CanvasContext canvas, Color tint)
+    public static void PaintWindow(CanvasContext canvas, Color tint, string appName = "")
     {
         Size size = canvas.Size;
         float w = size.Width;
@@ -158,6 +173,7 @@ public static class Thumbnails
         Color chrome = dark ? Color.Argb(0xFF282C37) : Color.Argb(0xFFEDF1F8);
         Color sidebar = dark ? Color.Argb(0xFF242834) : Color.Argb(0xFFF5F7FB);
         Color bar = dark ? Color.Argb(0x38FFFFFF) : Color.Argb(0x261B2538);
+        Color ink = dark ? Color.Argb(0xD8F2F4F8) : Color.Argb(0xD81E2430);
 
         canvas.FillRect(new Rect(0, 0, w, h), body);
         canvas.FillRect(new Rect(0, 0, w, h * 0.18f), chrome);
@@ -166,6 +182,12 @@ public static class Thumbnails
         canvas.FillRect(new Rect(w * 0.30f, h * 0.48f, w * 0.48f, h * 0.07f), bar);
         canvas.FillRect(new Rect(w * 0.30f, h * 0.62f, w * 0.38f, h * 0.07f), bar);
         canvas.FillRect(new Rect(w * 0.30f, h * 0.76f, w * 0.52f, h * 0.07f), bar);
+        if (!string.IsNullOrWhiteSpace(appName))
+        {
+            int maxChars = Math.Max(6, (int)((w * 0.62f) / 6f));
+            string label = appName.Length > maxChars ? appName[..maxChars] + "…" : appName;
+            canvas.DrawText(label, new Point(w * 0.30f, h * 0.25f), ink, 9.5f, 600);
+        }
     }
 
     /// <summary>A stable colour for a seed so each item keeps a consistent identity.</summary>
