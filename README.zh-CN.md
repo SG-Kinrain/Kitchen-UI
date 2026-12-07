@@ -12,24 +12,24 @@ Kitchen-UI 将悬浮**桌面宠物**与全屏**亚克力毛玻璃厨房幕布**�
 
 ## 核心特性
 
-- **桌面宠物与全局热键（`Ctrl+Shift+K`）**：无边框置顶透明形象（支持 `KITCHEN_UI_PET_IMAGE` 自定义贴图），非交互区域自动鼠标穿透；支持拖拽移动、拖入文件/链接/文本或 `Ctrl+V` 收集快照，执行时展示实时状态气泡、**停 / 插一句 / 放行**以及 **3 秒黄灯预警缓冲**，收起幕布后常驻系统托盘。
-- **备菜台（Win11 任务视图风格）**：
-  - 顶部窗口条实时抓取桌面窗口（`PrintWindow` + DWM 合成缩略图，按真实宽高比排列）。
-  - 底部快照托盘支持 5 种过滤（`全部 / 时间 / 轮次 / 类型 / 邻近`）、懒加载展开以及「已在上下文中」自动沉底。
-  - 左侧动词栏（`做 / 写 / 查 / 改 / 删 / 参考 / 分叉 / -> / 自定义`）同时定义语义关联与读写权限边界；支持直接拖拽端口连线、双向回环曲线、双击修改连线动词。
-  - 支持 `Alt + 滚轮` 缩放画布、`空格 + 拖拽` / 中键平移视图、卡片下方可选备注输入，以及开火后的飞入桌宠弹簧动画。
+- **桌宠与全局热键（`Ctrl+Shift+K`）**：透明形象（支持 `KITCHEN_UI_PET_IMAGE` 自定义贴图）；拖拽移动、拖入文件/链接/文本或 `Ctrl+V` 收集快照，执行时展示实时状态气泡、**停 / 插一句 / 放行**以及 **预警缓冲**，收起幕布后常驻系统托盘。
+- **备菜台**：
+  - 顶部窗口条实时抓取桌面窗口。
+  - 底部快照托盘支持 5 种过滤（`全部 / 时间 / 轮次 / 类型 / 邻近`）。
+  - 左侧动词栏（`做 / 写 / 查 / 改 / 删 / 参考 / 分叉 / -> / 自定义`）同时定义语义关联；支持直接拖拽端口连线、双向回环曲线、双击修改连线动词。
+  - 支持 `Alt + 滚轮` 缩放画布、`空格 + 拖拽` / 中键平移视图、卡片下方可选备注输入。
 - **可折叠、可动态调宽的右侧工作区抽屉**：
   - **文件与代码阅读器**：浏览工作区目录，支持把目录、文件或**选中的代码片段**直接拖上工作台。
   - **Git 历史**：查看当前分支、未提交变更与近期提交并直接拖拽引用。
-  - **浏览器**：内置多标签 WebView2（可编辑网址栏、拖拽调整视图高度、展开/收起）+ 零侵入 **Windows UIA** 实时采集外部浏览器标签页（兼容 Vivaldi / Edge / Chrome / Brave / Opera 等）。
-  - **工具中心**：一键打开终端、刷新桌面、触发屏幕空间标注预览及打开诊断日志目录（`%LOCALAPPDATA%\Kitchen\logs\kitchen.log`）。
+  - **浏览器**：内置多标签 WebView2 + 实时采集外部浏览器标签页（兼容 Vivaldi / Edge / Chrome / Brave / Opera 等）。
+  - **工具中心**：打开终端、刷新桌面、触发屏幕空间标注预览及打开诊断日志目录（`%LOCALAPPDATA%\Kitchen\logs\kitchen.log`）。
 - **模块化执行后端、权限模式、模型与思考强度**：
   - 悬浮控制面板可切换 **Codex**（`codex app-server --stdio`）、**OpenCode**（`opencode acp`）、**tcode**（`tcode-headless`）或离线 **Mock** 模拟引擎。
   - 支持 **请求批准**（`on-request` + `workspace-write`）、**Auto Review**（`auto_review` 风控子代理自动审查）与 **完全访问**（`never` + `danger-full-access`）三种模式。
   - 动态拉取各 Agent 支持的**模型列表**与逐模型**思考强度**（如 `minimal / low / medium / high / xhigh`）。
-  - 支持新建会话、接入历史会话（自动还原历史轮次）以及对桌面占用/有写锁的会话一键**分叉**。
+  - 支持新建会话、接入历史会话以及对桌面占用/有写锁的会话一键**分叉**。
 - **执行过程流程图 & 内置桌面 MCP 屏幕标注**：
-  - 智能自动黏底（手动上滑暂停跟随，滑回底部或点击悬浮按钮恢复）、三层卡片权重（进行中最高权重 > 敏感操作高亮染色 > 已完成降权退后）、多轮自动折叠与按需展开、轮内步骤懒加载。
+  - 智能自动黏底、卡片权重、多轮自动折叠与按需展开、轮内步骤懒加载。
   - 内置 Streamable HTTP MCP 服务，向 Agent 暴露受限分页的 Windows UIA 桌面探索工具与透明穿透的 **Spotlight 屏幕空间标注**。
 
 ---
@@ -38,7 +38,7 @@ Kitchen-UI 将悬浮**桌面宠物**与全屏**亚克力毛玻璃厨房幕布**�
 
 - **Windows 11**（x64，支持 AVX2）。
 - **.NET SDK 11.0.100**（由 `src/Kitchen/global.json` 固定）。可通过 `winget install Microsoft.DotNet.SDK.11` 或 <https://dot.net> 安装。
-- **可选（使用真实 Agent 时）**：本机已安装 `codex`（`@openai/codex`）、`opencode` 或 `tcode-headless`；仅使用 **Mock** 模式或开发调试 UI 时无需任何外部模型或 API 费用。
+- **可选（使用真实 Agent 时）**：安装 `codex`（`@openai/codex`）、`opencode` 或 `tcode-headless`；仅使用 **Mock** 模式或开发调试 UI 时无需任何外部模型或 API 费用。
 - **无需安装 Rust 或 C++ 编译器即可运行/测试**：Fuju 原生运行库已随 NuGet 包（`Fuju.Native.win-x64`）预置；若需发布 Native AOT 单文件可执行程序，需具备 Windows C++ 桌面开发链接器（MSVC）。
 
 ---
@@ -114,6 +114,13 @@ src/Kitchen/Kitchen/bin/Release/net11.0/win-x64/publish/Kitchen.exe
 | `KITCHEN_UI_PET_IMAGE=<路径>` | 自定义桌面宠物的透明 PNG 图片 |
 
 ---
+
+## 致谢
+
+本项目 UI 基于 **[Fuju](https://github.com/eimsound/Fuju)**（面向 C# 的 GPU 自绘 Fluent Design 2 / Native AOT 桌面 UI 框架）构建。
+
+- `Fuju` 相关包（`Fuju`、`Fuju.Sdk`、`Fuju.Windows`、`Fuju.Native.*`、`Fuju.Icons.Fluent`）采用 **Apache License 2.0** 协议，允许随打包后的可执行程序一并分发（Native AOT 编译后会直接静态链接进 `Kitchen.exe`）。
+- 在对外分发 Release 二进制压缩包时，请一并附带 Fuju NuGet 包中的 `LICENSE`、`NOTICE` 与 `THIRD-PARTY-NOTICES` 文件以满足 Apache-2.0 协议第 4 条署名要求。
 
 ## 开源协议
 
