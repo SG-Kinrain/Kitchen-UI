@@ -12,6 +12,10 @@ Instead of forcing you to describe open windows, directories, browser tabs, and 
 
 ---
 
+![Kitchen-UI — cards, verb wires, snapshot tray, workspace drawer and agent pill](assets/promo/poster-en.png)
+
+---
+
 ## Highlights
 
 - **Desktop Pet & Global Hotkey (`Ctrl+Shift+K`)**: Transparent mascot (`Assets/pet.png`, replaceable via `KITCHEN_UI_PET_IMAGE`); drag to reposition, drop files/links/text or press `Ctrl+V` to capture snapshots, and control running tasks inline via **Stop / Steer / Allow** and an **alert buffer**. Keeps running in the system tray when closed.
