@@ -4,6 +4,8 @@
 
 A desktop agent workbench built as a **visual spatial interaction language**, not another chat box.
 
+
+
 Instead of forcing you to describe open windows, directories, browser tabs, and code snippets in linear Markdown prompts, Kitchen-UI pairs an ambient **desktop pet** with a **full-screen frosted acrylic Kitchen curtain** where context nodes are staged, wired with explicit verb semantics, and dispatched to modular coding agents.
 
 > ⭐ If you find Kitchen-UI interesting or helpful, please consider giving the repository a **Star** — it really helps!
