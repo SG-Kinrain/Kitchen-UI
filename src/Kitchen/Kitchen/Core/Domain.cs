@@ -234,6 +234,12 @@ public sealed partial class StepNode : Observable
 
     public string SensitivityReason { get; set; } = string.Empty;
 
+    /// <summary>True when this step represents a model assistant reply rather than an internal work/tool step.</summary>
+    public bool IsReply { get; set; }
+
+    /// <summary>True when the user has expanded a compact work step to inspect its full command/detail.</summary>
+    public bool IsExpanded { get; set; }
+
     [State] public partial int Version { get; set; }
 
     public void Touch() => Version++;
@@ -316,3 +322,20 @@ public static class Verbs
         _ => FluentIcons.Sparkle20Regular,
     };
 }
+
+/// <summary>One selectable option presented by an agent question prompt.</summary>
+public sealed record AgentQuestionOption(string Label, string Description = "");
+
+/// <summary>One question item inside a pending agent user-input request.</summary>
+public sealed record AgentQuestionItem(
+    string Id,
+    string Header,
+    string Question,
+    IReadOnlyList<AgentQuestionOption> Options,
+    bool IsOther = true,
+    bool IsSecret = false);
+
+/// <summary>Pending model question awaiting user response in either the Pet or Kitchen view.</summary>
+public sealed record AgentQuestionRequest(
+    string RequestId,
+    IReadOnlyList<AgentQuestionItem> Items);

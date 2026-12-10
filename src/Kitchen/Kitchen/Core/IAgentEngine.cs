@@ -77,6 +77,15 @@ public interface IAgentEngine
     void ResolveYellow(bool allow);
     void ResolveRed(bool allow);
     void Fork(StepNode step);
+    void AnswerQuestion(string requestId, IReadOnlyDictionary<string, string> answers) { }
+    void DismissQuestion(string requestId) { }
+    void Reply(string text)
+    {
+        if (IsRunning)
+            Steer(text);
+        else
+            StartCustom(text);
+    }
 
     AgentExecutionMode ExecutionMode { get => AgentExecutionMode.AskApproval; set { } }
     string? SelectedModel { get => null; set { } }

@@ -1,5 +1,6 @@
 using Fuju;
 using Fuju.Input;
+using Fuju.Platform;
 using Fuju.Styling;
 using Kitchen.Core;
 using static Fuju.UI;
@@ -316,6 +317,9 @@ public sealed partial class FlowScreen : Component
             bool isYellow = step.Pacing == TrafficLight.Yellow;
             bool isSensitive = step.IsSensitive || isBlocked || isYellow;
             bool isDone = step.Status == StepStatus.Done;
+            bool isReply = step.IsReply || string.Equals(step.Title, I18n.T("flow.assistant_reply"), StringComparison.Ordinal);
+            bool hasExpandableBody = !isReply && (step.Detail.Length > 0 || step.Kind != StepKind.Generic || step.Artifacts.Count > 0);
+            bool showDetails = isReply || step.IsExpanded;
 
             Color accent;
             VectorPath statusIcon;
@@ -340,15 +344,19 @@ public sealed partial class FlowScreen : Component
                 statusIcon = FluentIcons.CheckmarkCircle20Filled;
             }
 
-            float cardOpacity = isRunning ? 1f : (isSensitive ? 0.90f : 0.72f);
-            Color cardBg = isSensitive
-                ? accent.WithAlpha(isRunning ? 0.13f : 0.07f)
-                : (isRunning ? Tokens.PanelRaised : Tokens.Panel);
-            Color cardBorder = isRunning
-                ? accent.WithAlpha(0.85f)
-                : (isSensitive ? accent.WithAlpha(0.55f) : Tokens.StrokeSubtle);
-            Color titleFg = isRunning || isSensitive ? Tokens.Ink : Tokens.InkMuted;
-            Color detailFg = isRunning || isSensitive ? Tokens.InkMuted : Tokens.InkFaint;
+            float cardOpacity = isReply || isRunning ? 1f : (isSensitive ? 0.90f : 0.78f);
+            Color cardBg = isReply
+                ? Tokens.PanelRaised
+                : (isSensitive
+                    ? accent.WithAlpha(isRunning ? 0.13f : 0.07f)
+                    : (isRunning ? Tokens.PanelRaised : Tokens.Panel));
+            Color cardBorder = isReply
+                ? Tokens.Accent.WithAlpha(0.55f)
+                : (isRunning
+                    ? accent.WithAlpha(0.85f)
+                    : (isSensitive ? accent.WithAlpha(0.55f) : Tokens.StrokeSubtle));
+            Color titleFg = isReply || isRunning || isSensitive ? Tokens.Ink : Tokens.InkMuted;
+            Color detailFg = isReply ? Tokens.Ink : (isRunning || isSensitive ? Tokens.InkMuted : Tokens.InkFaint);
 
             var badges = new List<Node>();
             if (isRunning)
@@ -356,7 +364,8 @@ public sealed partial class FlowScreen : Component
                 badges.Add(Stack(Text(I18n.T("flow.step_running")).FontSize(10).FontWeight(700).Foreground(accent))
                     .Padding(7, 2)
                     .CornerRadius(Tokens.RadiusChip)
-                    .Background(accent.WithAlpha(0.18f))
+                    .Background(accent.WithAlpha(0.18f))
+
                     .TestId("step-running-" + step.Id));
             }
             if (isSensitive)
@@ -368,7 +377,8 @@ public sealed partial class FlowScreen : Component
                     .Padding(7, 2)
                     .CornerRadius(Tokens.RadiusChip)
                     .Background(accent.WithAlpha(0.16f))
-                    .Border(1, accent.WithAlpha(0.45f))
+                    .Border(1, accent.WithAlpha(0.45f))
+
                     .TestId("step-sensitive-" + step.Id));
             }
             if (step.DiffSummary.Length > 0)
@@ -380,41 +390,75 @@ public sealed partial class FlowScreen : Component
                     .Border(1, Tokens.Green.WithAlpha(0.35f)));
             }
 
+            Node detailNode = Stack();
+            if (showDetails && step.Detail.Length > 0)
+            {
+                detailNode = isReply
+                    ? MarkdownView.Render(step.Detail, Tokens.Ink, Tokens.InkMuted, 12.5f)
+                    : (Node)Text(step.Detail).FontSize(11.5f).Foreground(detailFg).Wrap();
+            }
+
+            var actions = new List<Node>();
+            if (hasExpandableBody)
+            {
+                actions.Add(
+                    W.IconButton(
+                        step.IsExpanded ? FluentIcons.ChevronDown20Regular : FluentIcons.ChevronRight20Regular,
+                        I18n.T(step.IsExpanded ? "flow.step_collapse" : "flow.step_expand"),
+                        () => { step.IsExpanded = !step.IsExpanded; step.Touch(); },
+                        Tokens.InkMuted)
+                    .TestId("step-toggle-" + step.Id));
+            }
+            actions.Add(W.IconButton(FluentIcons.ArrowUpRight20Regular, I18n.T("flow.send_back"), () => SendBack(step), Tokens.Blue)
+                .TestId("send-" + step.Id));
+            actions.Add(W.IconButton(FluentIcons.ArrowSplit20Regular, I18n.T("flow.fork"), () => _state.Engine.Fork(step), Tokens.Violet)
+                .TestId("fork-" + step.Id));
+
             var header = Row(
-                    Stack(Icon(statusIcon).Width(14).Height(14).Foreground(accent))
-                        .Padding(6)
-                        .CornerRadius(8)
+                    Stack(Icon(statusIcon).Width(showDetails ? 14 : 12).Height(showDetails ? 14 : 12).Foreground(accent))
+                        .Padding(showDetails ? 6 : 4)
+                        .CornerRadius(7)
                         .Background(accent.WithAlpha(isRunning ? 0.22f : 0.14f)),
                     Text(stepNumber.ToString("00", System.Globalization.CultureInfo.InvariantCulture))
                         .FontSize(11)
                         .FontWeight(isRunning ? 700 : 600)
                         .Foreground(isRunning ? accent : Tokens.InkFaint),
-                    Column(
-                            Text(step.Title)
-                                .FontSize(isRunning ? 13.5f : 12.5f)
-                                .FontWeight(isRunning ? 700 : (isDone && !isSensitive ? 500 : 600))
-                                .Foreground(titleFg)
-                                .Wrap(),
-                            step.Detail.Length > 0
-                                ? (Node)Text(step.Detail).FontSize(11.5f).Foreground(detailFg).Wrap()
-                                : Stack())
-                        .Gap(4)
-                        .Grow(),
+                    (hasExpandableBody
+                        ? Column(
+                                Text(step.Title)
+                                    .FontSize(isReply || isRunning ? 13f : 12f)
+                                    .FontWeight(isReply || isRunning ? 700 : (isDone && !isSensitive ? 500 : 600))
+                                    .Foreground(titleFg)
+                                    .Wrap(),
+                                detailNode)
+                            .Gap(showDetails ? 6 : 0)
+                            .Cursor(CursorShape.PointingHand)
+                            .OnPointerPressed(e =>
+                            {
+                                e.Handled = true;
+                                step.IsExpanded = !step.IsExpanded;
+                                step.Touch();
+                            })
+                            .Grow()
+                        : Column(
+                                Text(step.Title)
+                                    .FontSize(isReply || isRunning ? 13f : 12f)
+                                    .FontWeight(isReply || isRunning ? 700 : (isDone && !isSensitive ? 500 : 600))
+                                    .Foreground(titleFg)
+                                    .Wrap(),
+                                detailNode)
+                            .Gap(showDetails ? 6 : 0)
+                            .Grow()),
                     Row(badges.ToArray()).Gap(6).AlignItems(Align.Center),
-                    Row(
-                            W.IconButton(FluentIcons.ArrowUpRight20Regular, I18n.T("flow.send_back"), () => SendBack(step), Tokens.Blue)
-                                .TestId("send-" + step.Id),
-                            W.IconButton(FluentIcons.ArrowSplit20Regular, I18n.T("flow.fork"), () => _state.Engine.Fork(step), Tokens.Violet)
-                                .TestId("fork-" + step.Id))
-                        .Gap(4))
-                .Gap(12)
-                .AlignItems(Align.Start);
+                    Row(actions.ToArray()).Gap(4))
+                .Gap(showDetails ? 12 : 8)
+                .AlignItems(showDetails ? Align.Start : Align.Center);
 
-            Node? visual = BuildAdaptiveVisual(step);
+            Node? visual = showDetails ? BuildAdaptiveVisual(step) : null;
             ColumnLayout card = (visual is null
                     ? Column(header)
                     : Column(header, visual).Gap(8))
-                .Padding(12, 10)
+                .Padding(showDetails ? 12 : 10, showDetails ? 10 : 5)
                 .CornerRadius(11)
                 .Background(cardBg)
                 .Opacity(cardOpacity)
@@ -431,7 +475,9 @@ public sealed partial class FlowScreen : Component
             if (isSensitive)
                 card.Border(new Insets(3.5f, isRunning ? 1.5f : 1f, isRunning ? 1.5f : 1f, isRunning ? 1.5f : 1f), cardBorder);
             else
-                card.Border(isRunning ? 1.6f : 1f, cardBorder);
+                card.Border(isReply || isRunning ? 1.4f : 1f, cardBorder);
+
+
 
             return card;
         });
@@ -439,9 +485,11 @@ public sealed partial class FlowScreen : Component
 
     internal static float ComputeStepOpacity(StepNode step)
     {
+        if (step.IsReply)
+            return 1f;
         bool isRunning = step.Status == StepStatus.Running;
         bool isSensitive = step.IsSensitive || step.Status == StepStatus.Blocked || step.Pacing is TrafficLight.Red or TrafficLight.Yellow;
-        return isRunning ? 1f : (isSensitive ? 0.90f : 0.72f);
+        return isRunning ? 1f : (isSensitive ? 0.90f : 0.78f);
     }
 
     private static Node? BuildAdaptiveVisual(StepNode step)

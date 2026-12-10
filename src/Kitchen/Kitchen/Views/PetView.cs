@@ -21,8 +21,8 @@ public sealed partial class PetView : Component
 {
     private const float WindowWidth = Tokens.PetWindowWidth;
     private const float WindowHeight = Tokens.PetWindowHeight;
-    private const float PetLeft = 96f;
-    private const float PetTop = 160f;
+    private const float PetLeft = 106f;
+    private const float PetTop = 216f;
     private const float PetBox = 148f;
 
     private readonly AppState _state;
@@ -75,7 +75,7 @@ public sealed partial class PetView : Component
         {
             _ = ThemeManager.CurrentId;
             return Absolute(
-                    Show(() => !_state.KitchenOpen && _state.Bubble.Length > 0, Bubble).At(28, 6),
+                    Show(() => HasPetFloatingUi(), PetFloatingOverlay).At(16, 6),
                     Stack(
                             Canvas(DrawHaloAndShadow).Width(PetBox).Height(PetBox),
                             _petSprite is { } sprite
@@ -195,6 +195,35 @@ public sealed partial class PetView : Component
                 _state.RequestCloseKitchen();
         }
     }
+
+    private bool ShouldShowOutputCard() =>
+        _state.OutputCardOpen
+        && _state.LatestOutput.Length > 0
+        && (!_state.Running || (_state.OutputStreaming && _state.Traffic == TrafficLight.Green));
+
+    private bool HasPetFloatingUi() =>
+        !_state.KitchenOpen
+        && (_state.PendingQuestion is not null || ShouldShowOutputCard() || _state.Bubble.Length > 0);
+
+    private Node PetFloatingOverlay() =>
+        Dynamic(() =>
+        {
+            if (_state.PendingQuestion is not null)
+            {
+                return _state.QuestionCollapsed
+                    ? Stack(AgentCards.QuestionCollapsedPill(_state)).AlignSelf(Align.Center, Align.End).Width(328)
+                    : Stack(AgentCards.QuestionCard(_state, compact: true)).Width(328);
+            }
+
+            if (ShouldShowOutputCard())
+            {
+                return _state.OutputCollapsed
+                    ? Stack(AgentCards.OutputCollapsedPill(_state)).AlignSelf(Align.Center, Align.End).Width(328)
+                    : Stack(AgentCards.OutputCard(_state, compact: true)).Width(328);
+            }
+
+            return Bubble();
+        });
 
     private Node Bubble() =>
         Dynamic(() =>
@@ -520,9 +549,13 @@ public sealed partial class PetView : Component
             float dy = ly - petCy;
             bool overPet = (dx * dx) + (dy * dy) <= 54f * 54f;
 
-            bool overBubble = !_state.KitchenOpen && _state.Bubble.Length > 0
-                && lx >= 24f && lx <= 316f
-                && ly >= 4f && ly <= 162f;
+            bool isCollapsedPill = (_state.PendingQuestion is not null && _state.QuestionCollapsed)
+                || (_state.PendingQuestion is null && ShouldShowOutputCard() && _state.OutputCollapsed);
+            bool overBubble = HasPetFloatingUi()
+                && lx >= 12f && lx <= 348f
+                && (isCollapsedPill
+                    ? (ly >= 154f && ly <= 214f)
+                    : (ly >= 4f && ly <= 214f));
 
             SetClickThrough(handle, !(overPet || overBubble));
         }

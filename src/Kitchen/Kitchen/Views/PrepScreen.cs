@@ -141,6 +141,7 @@ public sealed partial class PrepScreen : Component
         _state.LiveCountertopBounds = viewportProvider;
         _state.LiveCanvasGeometry = geometryProvider;
         _state.ResetCanvasViewRequested = resetView;
+        _state.FireRequested = Fire;
         Unmounted.Register(() =>
         {
             if (_state.LiveCountertopBounds == viewportProvider)
@@ -149,16 +150,12 @@ public sealed partial class PrepScreen : Component
                 _state.LiveCanvasGeometry = null;
             if (_state.ResetCanvasViewRequested == resetView)
                 _state.ResetCanvasViewRequested = null;
+            if (_state.FireRequested == Fire)
+                _state.FireRequested = null;
         });
         _ = SyncCountertopBoundsAsync();
 
-        return Column(
-                _canvasHost,
-                ActionBar())
-            .Gap(10)
-            .AlignItems(Align.Stretch)
-            .AlignSelf(Align.Stretch)
-            .Grow();
+        return _canvasHost;
     }
 
     private void OnCanvasScroll(ScrollEventArgs e)
@@ -499,107 +496,6 @@ public sealed partial class PrepScreen : Component
             .At(x, y)
             .ZIndex(2_000_000);
     }
-
-    private Node ActionBar() =>
-        Row(
-                Row(
-                        W.Dot(Tokens.Accent, 6),
-                        Text(() => I18n.T("kitchen.cards_count", _state.Cards.Count))
-                            .FontSize(11)
-                            .Foreground(Tokens.InkMuted),
-                        W.Dot(Tokens.StrokeStrong, 4),
-                        Text(() => I18n.T("kitchen.links", _state.Edges.Count))
-                            .FontSize(11)
-                            .Foreground(Tokens.InkMuted))
-                    .Gap(8)
-                    .AlignItems(Align.Center)
-                    .ToolTip(I18n.T("canvas.zoom_hint")),
-                Show(() => Math.Abs(_state.CanvasZoom - 1f) > 0.02f || Math.Abs(_state.CanvasPanX) > 4f || Math.Abs(_state.CanvasPanY) > 4f, () =>
-                    W.Pill(
-                        I18n.T("canvas.reset_view", (int)Math.Round(_state.CanvasZoom * 100f)),
-                        false,
-                        () => _state.ResetCanvasView(),
-                        Tokens.Accent).TestId("canvas-reset-view")),
-                Show(() => _state.PendingFromId is not null, () =>
-                    W.Pill(I18n.T("kitchen.pick_second"), true, () =>
-                    {
-                        _state.PendingFromId = null;
-                        _state.ActiveVerb = null;
-                    }, Tokens.Accent)),
-                TextField(() => _state.ShortIntent, v => _state.ShortIntent = v)
-                    .Placeholder(I18n.T("kitchen.intent_placeholder"))
-                    .Background(Tokens.PanelRaised)
-                    .Foreground(Tokens.Ink)
-                    .Border(1, Tokens.StrokeSubtle)
-                    .CornerRadius(9)
-                    .Padding(12, 7)
-                    .OnKeyDown(e =>
-                    {
-                        if (e.Kind == KeyEventKind.Down && e.Key == Key.Enter && (e.Modifiers & KeyModifiers.Control) != 0)
-                        {
-                            e.Handled = true;
-                            Fire();
-                        }
-                    })
-                    .Grow(),
-                Show(() => _state.Cards.Count > 0, () =>
-                    W.IconButton(FluentIcons.Delete20Regular, I18n.T("kitchen.clear"), () => _state.ClearCountertop())
-                        .TestId("clear-countertop")),
-                FireButton())
-            .Gap(10)
-            .Height(52)
-            .Padding(12, 7)
-            .CornerRadius(Tokens.RadiusPanel)
-            .Background(Tokens.Panel)
-            .Border(1, Tokens.StrokeSubtle)
-            .Elevation(FluentElevation.Control)
-            .AlignSelf(Align.Stretch)
-            .AlignItems(Align.Center);
-
-    private bool CanFire => !_state.Running && (_state.Cards.Count > 0 || !string.IsNullOrWhiteSpace(_state.ShortIntent));
-
-    private Node FireButton() =>
-        Dynamic(() =>
-        {
-            _ = _state.Running;
-            _ = _state.Cards.Count;
-            _ = _state.ShortIntent;
-            bool ready = CanFire;
-            return Stack(
-                    Row(
-                            Icon(FluentIcons.Fire20Filled).Width(16).Height(16).Foreground(ready ? Color.White : Tokens.InkMuted),
-                            Text(I18n.T("kitchen.fire")).FontSize(13).FontWeight(600).Foreground(ready ? Color.White : Tokens.InkMuted))
-                        .Gap(7)
-                        .AlignItems(Align.Center))
-                .Padding(20, 9)
-                .CornerRadius(Tokens.RadiusChip)
-                .Background(ready ? Tokens.Fire : Tokens.PanelRaised)
-                .Border(1, ready ? Tokens.FireHover : Tokens.StrokeSubtle)
-                .Opacity(ready ? 1f : 0.7f)
-                .Cursor(ready ? CursorShape.PointingHand : CursorShape.Arrow)
-                .Hover(s => s
-                    .Background(ready ? Tokens.FireHover : Tokens.PanelHover)
-                    .Scale(ready ? 1.02f : 1f)
-                    .Transition(StyleProperties.Background | StyleProperties.Transform, MotionKit.Quick))
-                .Pressed(s => s
-                    .Background(ready ? Tokens.FirePressed : Tokens.PanelPressed)
-                    .Scale(ready ? 0.96f : 1f)
-                    .Transition(StyleProperties.Background | StyleProperties.Transform, MotionKit.Quick))
-                .FocusVisible(s => s.Ring(Tokens.FocusRing, 2f, 2f))
-                .Transition(StyleProperties.Background | StyleProperties.Transform | StyleProperties.Opacity, MotionKit.Quick)
-                .TestId("fire")
-                .OnPointerPressed(_ => Fire())
-                .OnKeyDown(e =>
-                {
-                    if (e.Kind == KeyEventKind.Down && (e.Key == Key.Enter || e.Key == Key.Space))
-                    {
-                        e.Handled = true;
-                        Fire();
-                    }
-                })
-                .ToolTip(I18n.T("kitchen.fire"))
-                .TabStop(true);
-        });
 
     private void Fire()
     {

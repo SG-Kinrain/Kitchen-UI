@@ -12,6 +12,7 @@ public sealed class MockEngine : IAgentEngine
     private readonly AppState _state;
     private CancellationTokenSource? _cts;
     private TaskCompletionSource<bool>? _redGate;
+    private TaskCompletionSource<IReadOnlyDictionary<string, string>?>? _questionGate;
     private string? _sessionId;
     private string? _sessionTitle;
 
@@ -62,7 +63,8 @@ public sealed class MockEngine : IAgentEngine
 
         var r2 = new RoundInfo { Index = 2, Goal = I18n.T("mock.goal.poster") };
         r2.Steps.Add(new StepNode { Id = _state.NextId("step"), Round = 2, Title = I18n.T("step.edit", "Theme.cs"), Detail = "+12 -4", Kind = StepKind.CodeDiff, DiffSummary = "+12 -4", Status = StepStatus.Done });
-        r2.Steps.Add(new StepNode { Id = _state.NextId("step"), Round = 2, Title = I18n.T("flow.assistant_reply"), Detail = $"Attached session #{_sessionId}", Status = StepStatus.Done });
+        r2.Steps.Add(new StepNode { Id = _state.NextId("step"), Round = 2, IsReply = true,
+                            Title = I18n.T("flow.assistant_reply"), Detail = $"Attached session #{_sessionId}", Status = StepStatus.Done });
         _state.Rounds.ReplaceAll([r1, r2]);
         _state.StepsVersion++;
         return Task.FromResult(true);
@@ -99,6 +101,10 @@ public sealed class MockEngine : IAgentEngine
         _cts = null;
         _redGate?.TrySetResult(false);
         _redGate = null;
+        _questionGate?.TrySetResult(null);
+        _questionGate = null;
+        _state.PendingQuestion = null;
+        _state.OutputStreaming = false;
         _state.Running = false;
         _state.Traffic = TrafficLight.Green;
         _state.YellowProgress = 0f;
@@ -112,6 +118,45 @@ public sealed class MockEngine : IAgentEngine
         if (string.IsNullOrWhiteSpace(text))
             return;
         _state.Bubble = text;
+    }
+
+    /// <inheritdoc/>
+    public void AnswerQuestion(string requestId, IReadOnlyDictionary<string, string> answers)
+    {
+        _questionGate?.TrySetResult(answers);
+        _questionGate = null;
+        if (_state.Rounds.Count > 0)
+        {
+            RoundInfo round = _state.Rounds[^1];
+            string summary = string.Join("; ", answers.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).Select(kv => kv.Value.Trim()));
+            if (summary.Length > 0)
+            {
+                round.Steps.Add(new StepNode
+                {
+                    Id = _state.NextId("step"),
+                    Round = round.Index,
+                    Title = I18n.T("question.answered"),
+                    Detail = summary,
+                    Status = StepStatus.Done,
+                });
+                _state.StepsVersion++;
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    public void DismissQuestion(string requestId)
+    {
+        _questionGate?.TrySetResult(null);
+        _questionGate = null;
+    }
+
+    /// <summary>Raises a sample question prompt for UI testing and interactive flows.</summary>
+    public void SimulateQuestion(string header, string question, params string[] options)
+    {
+        var opts = options.Select(o => new AgentQuestionOption(o)).ToList();
+        var item = new AgentQuestionItem(_state.NextId("q"), header, question, opts, IsOther: true);
+        _state.PresentQuestion(new AgentQuestionRequest(_state.NextId("qreq"), [item]));
     }
 
     /// <inheritdoc/>
@@ -280,6 +325,19 @@ public sealed class MockEngine : IAgentEngine
             designStep.Artifacts.Add(new StepArtifact("Frame 02", "contrast", string.Empty, false));
             designStep.Artifacts.Add(new StepArtifact("Export", "ready", string.Empty, true));
             await RunStepAsync(round, designStep, token, 700);
+
+            string summary = I18n.T("mock.output_summary", goal);
+            round.Steps.Add(new StepNode
+            {
+                Id = _state.NextId("step"),
+                Round = round.Index,
+                IsReply = true,
+                            Title = I18n.T("flow.assistant_reply"),
+                Detail = summary,
+                Status = StepStatus.Done,
+            });
+            _state.StepsVersion++;
+            _state.UpdateLatestOutput(summary, streaming: false);
         }
         catch (OperationCanceledException)
         {

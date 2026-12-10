@@ -289,6 +289,9 @@ public sealed class TcodeHeadlessEngine : IAgentEngine, IDisposable
             if (obj["bubble"]?.GetValue<string>() is { Length: > 0 } bubble)
                 _state.Bubble = bubble;
 
+            if (obj["output"]?.GetValue<string>() is { Length: > 0 } output)
+                _state.UpdateLatestOutput(output, streaming: true);
+
             if (obj["approval"] is JsonObject appr)
             {
                 _pendingApprovalId = appr["id"]?.GetValue<string>();
@@ -303,6 +306,7 @@ public sealed class TcodeHeadlessEngine : IAgentEngine, IDisposable
                 _state.Traffic = TrafficLight.Green;
                 _state.ApprovalReason = string.Empty;
                 _state.Bubble = string.Empty;
+                _state.OutputStreaming = false;
                 _state.StepsVersion++;
                 return;
             }

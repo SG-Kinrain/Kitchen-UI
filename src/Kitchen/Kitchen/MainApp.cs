@@ -131,16 +131,16 @@ public sealed class MainApp : App
             _state.AddEdge(window.Id, poster.Id, VerbKind.Reference);
         }
 
-        (float petX, float petY) = _state.Desktop.GetPrimaryWorkAreaCorner(340f, 320f, margin: 16f);
-        return new Window(I18n.T("app.name"), new Size(340, 320), () => new PetView(_state))
+        (float petX, float petY) = _state.Desktop.GetPrimaryWorkAreaCorner(Tokens.PetWindowWidth, Tokens.PetWindowHeight, margin: 16f);
+        return new Window(I18n.T("app.name"), new Size(Tokens.PetWindowWidth, Tokens.PetWindowHeight), () => new PetView(_state))
         {
             Backdrop = Backdrop.Transparent,
             Background = Color.Transparent,
             AlwaysOnTop = true,
             ShowInactive = true,
             TitleBar = TitleBarStyle.Custom,
-            MinSize = new Size(340, 320),
-            MaxSize = new Size(340, 320),
+            MinSize = new Size(Tokens.PetWindowWidth, Tokens.PetWindowHeight),
+            MaxSize = new Size(Tokens.PetWindowWidth, Tokens.PetWindowHeight),
             Position = new Point(petX, petY),
             PlacementKey = "pet",
         };

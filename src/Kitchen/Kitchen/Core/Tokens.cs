@@ -67,6 +67,6 @@ public static class Tokens
     public const float TopBarHeight = 146f;
     public const float WindowThumbHeight = 88f;
     public const float TrayHeight = 186f;
-    public const float PetWindowWidth = 340f;
-    public const float PetWindowHeight = 320f;
+    public const float PetWindowWidth = 360f;
+    public const float PetWindowHeight = 380f;
 }

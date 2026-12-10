@@ -39,7 +39,8 @@ public sealed partial class KitchenView : Component
     private Node? _foregroundTile;
     [State] private partial WindowFlight? ForegroundFlight { get; set; }
     [State] private partial bool ForegroundArrived { get; set; }
-    [State] private partial int DisplayedScreen { get; set; }
+    [State] private partial int DisplayedScreen { get; set; }
+
     [State] private partial int TrayLimit { get; set; } = 16;
     private int _targetScreen;
     private sealed record WindowFlight(Fuju.Imaging.ImageSource Image, Rect From, Rect To, float RadiusFrom, float RadiusTo);
@@ -118,6 +119,7 @@ public sealed partial class KitchenView : Component
                         Stack(new AgentPanel(_state))
                             .Padding(new Insets(0, Tokens.TopBarHeight + 28f, 20f, 0))
                             .AlignSelf(Align.End, Align.Start)),
+                    Show(() => _state.PendingQuestion is not null || (_state.OutputCardOpen && _state.LatestOutput.Length > 0), KitchenAgentOverlay),
                     ToastBanner())
                 .Theme(Tokens.Variant)
                 .Focusable()
@@ -133,25 +135,206 @@ public sealed partial class KitchenView : Component
 
     internal int CurrentDisplayedScreen => DisplayedScreen;
 
-    private Node Center() =>
-        Stack(
-                Dynamic(() =>
-                {
-                    _ = I18n.Culture;
-                    _ = ThemeManager.CurrentId;
-                    int target = _state.ScreenIndex;
-                    if (target != _targetScreen)
-                        _ = SwitchScreenAsync(target);
+    private Node KitchenAgentOverlay() =>
+        Dynamic(() =>
+        {
+            if (_state.PendingQuestion is not null)
+            {
+                return _state.QuestionCollapsed
+                    ? Stack(AgentCards.QuestionCollapsedPill(_state))
+                        .Padding(new Insets(0, Tokens.TopBarHeight + 22f, 0, 0))
+                        .AlignSelf(Align.Center, Align.Start)
+                    : Stack(AgentCards.QuestionCard(_state))
+                        .Width(460)
+                        .Padding(new Insets(0, Tokens.TopBarHeight + 22f, 0, 0))
+                        .AlignSelf(Align.Center, Align.Start);
+            }
 
-                    return (Node)(DisplayedScreen == 0
-                        ? new PrepScreen(_state)
-                        : new FlowScreen(_state));
-                }))
-            .Style(() => new Style()
-                .Translate(_screenSlide.Value, 0f)
-                .Scale(_screenScale.Value)
-                .Opacity(_screenAlpha.Value))
+            if (_state.OutputCardOpen && _state.LatestOutput.Length > 0)
+            {
+                return _state.OutputCollapsed
+                    ? Stack(AgentCards.OutputCollapsedPill(_state))
+                        .Padding(new Insets(0, Tokens.TopBarHeight + 22f, 0, 0))
+                        .AlignSelf(Align.Center, Align.Start)
+                    : Stack(AgentCards.OutputCard(_state))
+                        .Width(480)
+                        .Padding(new Insets(0, Tokens.TopBarHeight + 22f, 0, 0))
+                        .AlignSelf(Align.Center, Align.Start);
+            }
+
+            return Stack();
+        });
+
+    private Node Center() =>
+        Column(
+                Stack(
+                        Dynamic(() =>
+                        {
+                            _ = I18n.Culture;
+                            _ = ThemeManager.CurrentId;
+                            int target = _state.ScreenIndex;
+                            if (target != _targetScreen)
+                                _ = SwitchScreenAsync(target);
+
+                            return (Node)(DisplayedScreen == 0
+                                ? new PrepScreen(_state)
+                                : new FlowScreen(_state));
+                        }))
+                    .Style(() => new Style()
+                        .Translate(_screenSlide.Value, 0f)
+                        .Scale(_screenScale.Value)
+                        .Opacity(_screenAlpha.Value))
+                    .Grow(),
+                SharedActionBar())
+            .Gap(10)
+            .AlignItems(Align.Stretch)
+            .AlignSelf(Align.Stretch)
             .Grow();
+
+    private bool CanFire => !_state.Running && (_state.Cards.Count > 0 || !string.IsNullOrWhiteSpace(_state.ShortIntent));
+
+    private Node SharedActionBar() =>
+        Dynamic(() =>
+        {
+            _ = ThemeManager.CurrentId;
+            _ = I18n.Culture;
+            bool isFlow = DisplayedScreen == 1;
+
+            if (isFlow)
+            {
+                return Row(
+                        TextField(() => _state.FlowReplyDraft, v => _state.FlowReplyDraft = v)
+                            .Placeholder(I18n.T("flow.reply_placeholder"))
+                            .Background(Tokens.PanelRaised)
+                            .Foreground(Tokens.Ink)
+                            .Border(1, Tokens.StrokeSubtle)
+                            .CornerRadius(9)
+                            .Padding(12, 7)
+                            .TestId("flow-reply-input")
+                            .OnKeyDown(e =>
+                            {
+                                if (e.Kind == KeyEventKind.Down && e.Key == Key.Enter)
+                                {
+                                    e.Handled = true;
+                                    _state.SubmitFlowReply();
+                                }
+                            })
+                            .Grow(),
+                        Dynamic(() => SharedPrimaryButton(
+                            FluentIcons.Send20Filled,
+                            I18n.T("flow.reply_send"),
+                            !string.IsNullOrWhiteSpace(_state.FlowReplyDraft),
+                            () => _state.SubmitFlowReply(),
+                            "flow-reply-send")))
+                    .Gap(10)
+                    .Height(52)
+                    .Padding(12, 7)
+                    .CornerRadius(Tokens.RadiusPanel)
+                    .Background(Tokens.Panel)
+                    .Border(1, Tokens.StrokeSubtle)
+                    .Elevation(FluentElevation.Control)
+                    .AlignSelf(Align.Stretch)
+                    .AlignItems(Align.Center);
+            }
+
+            return Row(
+                    Row(
+                            W.Dot(Tokens.Accent, 6),
+                            Text(() => I18n.T("kitchen.cards_count", _state.Cards.Count))
+                                .FontSize(11)
+                                .Foreground(Tokens.InkMuted),
+                            W.Dot(Tokens.StrokeStrong, 4),
+                            Text(() => I18n.T("kitchen.links", _state.Edges.Count))
+                                .FontSize(11)
+                                .Foreground(Tokens.InkMuted))
+                        .Gap(8)
+                        .AlignItems(Align.Center)
+                        .ToolTip(I18n.T("canvas.zoom_hint")),
+                    Show(() => Math.Abs(_state.CanvasZoom - 1f) > 0.02f || Math.Abs(_state.CanvasPanX) > 4f || Math.Abs(_state.CanvasPanY) > 4f, () =>
+                        W.Pill(
+                            I18n.T("canvas.reset_view", (int)Math.Round(_state.CanvasZoom * 100f)),
+                            false,
+                            () => _state.ResetCanvasView(),
+                            Tokens.Accent).TestId("canvas-reset-view")),
+                    Show(() => _state.PendingFromId is not null, () =>
+                        W.Pill(I18n.T("kitchen.pick_second"), true, () =>
+                        {
+                            _state.PendingFromId = null;
+                            _state.ActiveVerb = null;
+                        }, Tokens.Accent)),
+                    TextField(() => _state.ShortIntent, v => _state.ShortIntent = v)
+                        .Placeholder(I18n.T("kitchen.intent_placeholder"))
+                        .Background(Tokens.PanelRaised)
+                        .Foreground(Tokens.Ink)
+                        .Border(1, Tokens.StrokeSubtle)
+                        .CornerRadius(9)
+                        .Padding(12, 7)
+                        .TestId("intent-input")
+                        .OnKeyDown(e =>
+                        {
+                            if (e.Kind == KeyEventKind.Down && e.Key == Key.Enter && (e.Modifiers & KeyModifiers.Control) != 0)
+                            {
+                                e.Handled = true;
+                                _state.FireRequested?.Invoke();
+                            }
+                        })
+                        .Grow(),
+                    Show(() => _state.Cards.Count > 0, () =>
+                        W.IconButton(FluentIcons.Delete20Regular, I18n.T("kitchen.clear"), () => _state.ClearCountertop())
+                            .TestId("clear-countertop")),
+                    Dynamic(() => SharedPrimaryButton(
+                        FluentIcons.Fire20Filled,
+                        I18n.T("kitchen.fire"),
+                        CanFire,
+                        () => _state.FireRequested?.Invoke(),
+                        "fire")))
+                .Gap(10)
+                .Height(52)
+                .Padding(12, 7)
+                .CornerRadius(Tokens.RadiusPanel)
+                .Background(Tokens.Panel)
+                .Border(1, Tokens.StrokeSubtle)
+                .Elevation(FluentElevation.Control)
+                .AlignSelf(Align.Stretch)
+                .AlignItems(Align.Center);
+        });
+
+    private static Node SharedPrimaryButton(VectorPath icon, string label, bool ready, Action onClick, string testId) =>
+        Stack(
+                Row(
+                        Icon(icon).Width(16).Height(16).Foreground(ready ? Color.White : Tokens.InkMuted),
+                        Text(label).FontSize(13).FontWeight(600).Foreground(ready ? Color.White : Tokens.InkMuted))
+                    .Gap(7)
+                    .AlignItems(Align.Center))
+            .Padding(20, 9)
+            .CornerRadius(Tokens.RadiusChip)
+            .Background(ready ? Tokens.Fire : Tokens.PanelRaised)
+            .Border(1, ready ? Tokens.Fire : Tokens.Stroke)
+            .Cursor(ready ? CursorShape.PointingHand : CursorShape.Arrow)
+            .Opacity(ready ? 1f : 0.72f)
+            .Hover(s =>
+            {
+                if (ready)
+                    s.Background(Tokens.FireHover).Scale(1.03f);
+            })
+            .Pressed(s =>
+            {
+                if (ready)
+                    s.Background(Tokens.FirePressed).Scale(0.98f);
+            })
+            .Transition(StyleProperties.Background | StyleProperties.Transform | StyleProperties.Opacity, MotionKit.Quick)
+            .TestId(testId)
+            .OnPointerPressed(_ => onClick())
+            .OnKeyDown(e =>
+            {
+                if (e.Kind == KeyEventKind.Down && (e.Key == Key.Enter || e.Key == Key.Space))
+                {
+                    e.Handled = true;
+                    onClick();
+                }
+            })
+            .ToolTip(label)
+            .TabStop(true);
 
     private Node TopBar() =>
         Row(

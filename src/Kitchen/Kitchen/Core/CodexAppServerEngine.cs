@@ -23,6 +23,8 @@ public sealed class CodexAppServerEngine : IAgentEngine, IDisposable
     private string? _turnId;
     private RoundInfo? _activeRound;
     private JsonNode? _pendingApprovalId;
+    private JsonNode? _pendingQuestionId;
+    private string? _pendingQuestionRequestId;
 
     private long _lastDeltaFlushMs;
 
@@ -84,6 +86,15 @@ public sealed class CodexAppServerEngine : IAgentEngine, IDisposable
             _state.YellowProgress = 0f;
             _state.ApprovalReason = string.Empty;
             _state.Bubble = string.Empty;
+            _state.OutputStreaming = false;
+            if (_pendingQuestionId is not null)
+            {
+                JsonNode qId = _pendingQuestionId;
+                _pendingQuestionId = null;
+                _pendingQuestionRequestId = null;
+                _ = _rpc.SendResponseAsync(qId, new JsonObject { ["answers"] = new JsonObject() });
+            }
+            _state.PendingQuestion = null;
         });
     }
 
@@ -98,6 +109,37 @@ public sealed class CodexAppServerEngine : IAgentEngine, IDisposable
 
         if (!string.IsNullOrEmpty(tid) && !string.IsNullOrEmpty(turn) && _rpc.IsConnected)
             _ = _rpc.SendRequestAsync("turn/steer", CodexProtocol.BuildTurnSteerParams(tid, turn, text));
+    }
+
+    public void AnswerQuestion(string requestId, IReadOnlyDictionary<string, string> answers)
+    {
+        if (_pendingQuestionId is not { } reqId || !string.Equals(_pendingQuestionRequestId, requestId, StringComparison.Ordinal))
+            return;
+
+        _pendingQuestionId = null;
+        _pendingQuestionRequestId = null;
+        var answersObj = new JsonObject();
+        foreach ((string qId, string val) in answers)
+        {
+            if (string.IsNullOrWhiteSpace(val))
+                continue;
+            answersObj[qId] = new JsonObject
+            {
+                ["answers"] = new JsonArray(JsonValue.Create(val.Trim()))
+            };
+        }
+
+        _ = _rpc.SendResponseAsync(reqId, new JsonObject { ["answers"] = answersObj });
+    }
+
+    public void DismissQuestion(string requestId)
+    {
+        if (_pendingQuestionId is not { } reqId || !string.Equals(_pendingQuestionRequestId, requestId, StringComparison.Ordinal))
+            return;
+
+        _pendingQuestionId = null;
+        _pendingQuestionRequestId = null;
+        _ = _rpc.SendResponseAsync(reqId, new JsonObject { ["answers"] = new JsonObject() });
     }
 
     public void ResolveYellow(bool allow)
@@ -424,6 +466,68 @@ public sealed class CodexAppServerEngine : IAgentEngine, IDisposable
             return;
         }
 
+        if (method == "item/tool/requestUserInput")
+        {
+            var items = new List<AgentQuestionItem>();
+            if (@params?["questions"] is JsonArray qArr)
+            {
+                foreach (JsonNode? qNode in qArr)
+                {
+                    if (qNode is not JsonObject qObj)
+                        continue;
+
+                    string qId = qObj["id"]?.GetValue<string>() ?? _state.NextId("q");
+                    string header = qObj["header"]?.GetValue<string>() ?? I18n.T("question.title");
+                    string prompt = qObj["question"]?.GetValue<string>() ?? string.Empty;
+                    bool isOther = qObj["isOther"]?.GetValue<bool>() ?? true;
+                    bool isSecret = qObj["isSecret"]?.GetValue<bool>() ?? false;
+
+                    var opts = new List<AgentQuestionOption>();
+                    if (qObj["options"] is JsonArray optArr)
+                    {
+                        foreach (JsonNode? optNode in optArr)
+                        {
+                            if (optNode is not JsonObject optObj)
+                                continue;
+                            string label = optObj["label"]?.GetValue<string>() ?? string.Empty;
+                            string desc = optObj["description"]?.GetValue<string>() ?? string.Empty;
+                            if (!string.IsNullOrWhiteSpace(label))
+                                opts.Add(new AgentQuestionOption(label, desc));
+                        }
+                    }
+
+                    items.Add(new AgentQuestionItem(qId, header, prompt, opts, isOther, isSecret));
+                }
+            }
+
+            if (items.Count > 0)
+            {
+                string reqId = idNode.ToJsonString();
+                _pendingQuestionId = idNode.DeepClone();
+                _pendingQuestionRequestId = reqId;
+                var req = new AgentQuestionRequest(reqId, items);
+
+                OnUi(() =>
+                {
+                    _state.PresentQuestion(req);
+                    _state.Bubble = items[0].Question.Length > 0 ? items[0].Question : items[0].Header;
+                    if (_activeRound is { } round)
+                    {
+                        round.Steps.Add(new StepNode
+                        {
+                            Id = _state.NextId("step"),
+                            Round = round.Index,
+                            Title = items[0].Header,
+                            Detail = items[0].Question,
+                            Status = StepStatus.Blocked,
+                        });
+                        _state.StepsVersion++;
+                    }
+                });
+                return;
+            }
+        }
+
         _ = _rpc.SendResponseAsync(idNode, new JsonObject());
     }
 
@@ -460,6 +564,7 @@ public sealed class CodexAppServerEngine : IAgentEngine, IDisposable
                     OnUi(() =>
                     {
                         _state.Bubble = snippet;
+                        _state.UpdateLatestOutput(fullText, streaming: true);
                         if (!string.IsNullOrEmpty(itemId) && _stepsByItemId.TryGetValue(itemId, out StepNode? liveStep))
                         {
                             liveStep.Title = I18n.T("flow.assistant_reply");
@@ -498,6 +603,9 @@ public sealed class CodexAppServerEngine : IAgentEngine, IDisposable
                     _state.Traffic = TrafficLight.Green;
                     _state.ApprovalReason = string.Empty;
                     _state.Bubble = string.Empty;
+                    _state.OutputStreaming = false;
+                    if (_agentDeltaBuffer.Length > 0 && string.IsNullOrWhiteSpace(_state.LatestOutput))
+                        _state.UpdateLatestOutput(_agentDeltaBuffer.ToString().Trim(), streaming: false);
                 });
                 break;
         }
@@ -725,14 +833,26 @@ public sealed class CodexAppServerEngine : IAgentEngine, IDisposable
                         if (p?.GetValue<string>() is { Length: > 0 } line)
                             parts.Add(line.Trim());
                     }
-                    step.Detail = parts.Count > 0 ? string.Join("\n", parts) : "reasoning";
+                    if (parts.Count > 0)
+                    {
+                        string joined = string.Join("\n", parts);
+                        string firstLine = joined.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+                        string cleanTitle = firstLine.Trim().Trim('*').Trim('#').Trim();
+                        if (cleanTitle.Length > 0)
+                            step.Title = cleanTitle.Length > 64 ? cleanTitle[..64] + "…" : cleanTitle;
+                        step.Detail = joined;
+                    }
                 }
                 break;
 
             case "agentMessage":
                 string msg = item["text"]?.GetValue<string>()?.Trim() ?? string.Empty;
+                string fullReply = msg.Length > 0 ? msg : _agentDeltaBuffer.ToString().Trim();
+                step.IsReply = true;
                 step.Title = I18n.T("flow.assistant_reply");
-                step.Detail = msg.Length > 0 ? msg : _agentDeltaBuffer.ToString().Trim();
+                step.Detail = fullReply;
+                if (step.Status == StepStatus.Done && fullReply.Length > 0)
+                    _state.UpdateLatestOutput(fullReply, streaming: false);
                 break;
 
             case "mcpToolCall":

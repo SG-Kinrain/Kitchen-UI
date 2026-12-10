@@ -102,6 +102,141 @@ public sealed partial class AppState : Observable
     /// <summary>Transient status toast shown cleanly inside the kitchen curtain.</summary>
     [State] public partial string Toast { get; set; } = string.Empty;
 
+    // ---- Model question & output display / reply state ----
+
+    /// <summary>Pending question request from the active agent, awaiting user answer (can be temporarily collapsed).</summary>
+    [State] public partial AgentQuestionRequest? PendingQuestion { get; set; }
+
+    /// <summary>True when the user temporarily minimized the question card to finish other work first.</summary>
+    [State] public partial bool QuestionCollapsed { get; set; }
+
+    /// <summary>Bumped whenever draft answers for the pending question change.</summary>
+    [State] public partial int QuestionDraftVersion { get; set; }
+
+    /// <summary>Draft answers keyed by question item id.</summary>
+    public Dictionary<string, string> QuestionAnswers { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Full latest assistant output text (preserved after turn completion for review/reply).</summary>
+    [State] public partial string LatestOutput { get; set; } = string.Empty;
+
+    /// <summary>True while the latest assistant output is actively streaming.</summary>
+    [State] public partial bool OutputStreaming { get; set; }
+
+    /// <summary>True when the output card is active (either expanded or collapsed to its reopen pill).</summary>
+    [State] public partial bool OutputCardOpen { get; set; }
+
+    /// <summary>True when the user temporarily minimized the output card to a compact pill.</summary>
+    [State] public partial bool OutputCollapsed { get; set; }
+
+    /// <summary>True when the output card body is expanded to show full scrollable text.</summary>
+    [State] public partial bool OutputExpanded { get; set; }
+
+    /// <summary>True when the inline reply input inside the output card is open.</summary>
+    [State] public partial bool OutputReplyOpen { get; set; }
+
+    /// <summary>Draft follow-up reply text in the output card.</summary>
+    [State] public partial string OutputReplyDraft { get; set; } = string.Empty;
+
+    /// <summary>Draft quick-reply / prompt text in the FlowScreen bottom bar.</summary>
+    [State] public partial string FlowReplyDraft { get; set; } = string.Empty;
+
+    public string GetQuestionAnswer(string questionId) =>
+        QuestionAnswers.TryGetValue(questionId, out string? v) ? v : string.Empty;
+
+    public void SetQuestionAnswer(string questionId, string answer)
+    {
+        QuestionAnswers[questionId] = answer;
+        QuestionDraftVersion++;
+    }
+
+    public void PresentQuestion(AgentQuestionRequest request)
+    {
+        QuestionAnswers.Clear();
+        PendingQuestion = request;
+        QuestionCollapsed = false;
+        QuestionDraftVersion++;
+    }
+
+    public void SubmitPendingQuestion()
+    {
+        if (PendingQuestion is not { } req)
+            return;
+
+        var snapshot = new Dictionary<string, string>(QuestionAnswers, StringComparer.Ordinal);
+        string reqId = req.RequestId;
+        PendingQuestion = null;
+        QuestionCollapsed = false;
+        QuestionAnswers.Clear();
+        QuestionDraftVersion++;
+        Engine.AnswerQuestion(reqId, snapshot);
+    }
+
+    public void DismissPendingQuestion()
+    {
+        if (PendingQuestion is not { } req)
+            return;
+
+        string reqId = req.RequestId;
+        PendingQuestion = null;
+        QuestionCollapsed = false;
+        QuestionAnswers.Clear();
+        QuestionDraftVersion++;
+        Engine.DismissQuestion(reqId);
+    }
+
+    public void UpdateLatestOutput(string text, bool streaming)
+    {
+        LatestOutput = text;
+        OutputStreaming = streaming;
+        if (!string.IsNullOrWhiteSpace(text))
+            OutputCardOpen = true;
+    }
+
+    public void CloseOutputCard()
+    {
+        OutputCardOpen = false;
+        OutputCollapsed = false;
+        OutputExpanded = false;
+        OutputReplyOpen = false;
+        OutputReplyDraft = string.Empty;
+    }
+
+    public SnapshotItem? SaveOutputAsSnapshot()
+    {
+        string body = LatestOutput.Trim();
+        if (body.Length == 0)
+            return null;
+
+        string firstLine = body.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? body;
+        string title = firstLine.Length > 36 ? firstLine[..36] + "…" : firstLine;
+        SnapshotItem item = AddSnapshot(SnapshotKind.Text, title, body);
+        Notify(I18n.T("output.saved_snapshot"));
+        return item;
+    }
+
+    public void SubmitOutputReply()
+    {
+        string text = OutputReplyDraft.Trim();
+        if (text.Length == 0)
+            return;
+
+        OutputReplyDraft = string.Empty;
+        OutputReplyOpen = false;
+        OutputCollapsed = false;
+        Engine.Reply(text);
+    }
+
+    public void SubmitFlowReply(string? preset = null)
+    {
+        string text = (preset ?? FlowReplyDraft).Trim();
+        if (text.Length == 0)
+            return;
+
+        if (preset is null)
+            FlowReplyDraft = string.Empty;
+        Engine.Reply(text);
+    }
+
     // ---- Cross-zone drag-to-countertop state ----
 
     /// <summary>Non-null while dragging a window or snapshot chip toward the countertop.</summary>
@@ -118,6 +253,7 @@ public sealed partial class AppState : Observable
     internal Func<Rect>? LiveCountertopBounds { get; set; }
     internal Func<(Rect ViewportBounds, Rect SurfaceBounds)>? LiveCanvasGeometry { get; set; }
     internal Action? ResetCanvasViewRequested { get; set; }
+    internal Action? FireRequested { get; set; }
 
     /// <summary>Countertop canvas zoom factor (0.35..2.4).</summary>
     [State] public partial float CanvasZoom { get; set; } = 1f;
@@ -326,7 +462,8 @@ public sealed partial class AppState : Observable
         if (preview is null && Desktop.CaptureFileThumbnail(path) is { Length: > 0 } thumb)
             preview = ImageSource.FromBytes(thumb, "file-" + name + "-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
-        SnapshotKind kind = Directory.Exists(path) ? SnapshotKind.Folder : (isImg ? SnapshotKind.Image : SnapshotKind.File);
+        SnapshotKind kind = Directory.Exists(path) ? SnapshotKind.Folder : (isImg ? SnapshotKind.Image : SnapshotKind.File);
+
         return AddSnapshot(kind, name, path, preview);
     }
 

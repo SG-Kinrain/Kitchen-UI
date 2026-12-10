@@ -312,10 +312,12 @@ public sealed class AcpAgentEngine : IAgentEngine, IDisposable
                         {
                             Id = _state.NextId("step"),
                             Round = round.Index,
+                            IsReply = true,
                             Title = I18n.T("flow.assistant_reply"),
                             Detail = fullReply,
                             Status = StepStatus.Done,
                         });
+                        _state.UpdateLatestOutput(fullReply, streaming: false);
                     }
 
                     _state.StepsVersion++;
@@ -324,6 +326,7 @@ public sealed class AcpAgentEngine : IAgentEngine, IDisposable
                 _state.Running = false;
                 _state.Traffic = TrafficLight.Green;
                 _state.Bubble = string.Empty;
+                _state.OutputStreaming = false;
             });
         }
         catch (Exception ex)
@@ -425,7 +428,12 @@ public sealed class AcpAgentEngine : IAgentEngine, IDisposable
                 string snippet = _msgBuffer.ToString().Trim();
                 if (snippet.Length > 72)
                     snippet = "…" + snippet[^72..];
-                OnUi(() => _state.Bubble = snippet);
+                string full = _msgBuffer.ToString().Trim();
+                OnUi(() =>
+                {
+                    _state.Bubble = snippet;
+                    _state.UpdateLatestOutput(full, streaming: true);
+                });
             }
         }
         else if (kind is "tool_call" or "tool_call_update")
