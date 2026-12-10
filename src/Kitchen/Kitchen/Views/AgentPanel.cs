@@ -177,37 +177,46 @@ public sealed partial class AgentPanel : Component
     private Node BackendSection() =>
         Column(
                 W.Label(() => I18n.T("agent.backend_label")),
-                Row(_state.Engines.Select(BackendChip).ToArray())
-                    .Gap(6)
-                    .AlignItems(Align.Center))
+                Wrap(_state.Engines.Select(BackendChip).ToArray())
+                    .Gap(6))
             .Gap(6);
 
     private Node BackendChip(IAgentEngine engine)
     {
         bool selected = _state.ActiveBackend == engine.Kind;
-        bool ready = engine.Available || engine.Kind == AgentBackendKind.Mock;
+        bool ready = engine.Available;
+        bool enabled = ready || engine.Kind == AgentBackendKind.Tcode;
         Color dotColor = ready ? Tokens.Green : Tokens.StrokeStrong;
 
-        return Row(
+        RowLayout chip = Row(
                 W.Dot(dotColor, 6),
                 Text(engine.DisplayName)
                     .FontSize(11.5f)
                     .FontWeight(selected ? 600 : 500)
-                    .Foreground(selected ? Tokens.Ink : Tokens.InkMuted))
+                    .Foreground(selected ? Tokens.Ink : (enabled ? Tokens.InkMuted : Tokens.InkFaint)))
             .Gap(6)
             .Padding(10, 6)
             .CornerRadius(9)
             .Background(selected ? Tokens.AccentSoft : Tokens.Panel)
             .Border(1.2f, selected ? Tokens.Accent : Tokens.StrokeSubtle)
-            .Cursor(CursorShape.PointingHand)
+            .Opacity(enabled ? 1f : 0.42f)
+            .Cursor(enabled ? CursorShape.PointingHand : CursorShape.Arrow)
+            .AlignItems(Align.Center)
+            .TestId("backend-" + engine.Kind.ToString().ToLowerInvariant());
+
+        if (!enabled)
+        {
+            chip.ToolTip(I18n.T("agent.backend_not_installed", engine.DisplayName));
+            return chip;
+        }
+
+        return chip
             .Hover(s => s
                 .Background(selected ? Tokens.AccentSoft : Tokens.PanelHover)
                 .BorderColor(selected ? Tokens.Accent : Tokens.StrokeStrong)
                 .Transition(StyleProperties.Background | StyleProperties.BorderColor, MotionKit.Quick))
             .Pressed(s => s.Scale(0.97f).Transition(StyleProperties.Transform, MotionKit.Quick))
             .Transition(StyleProperties.Background | StyleProperties.BorderColor | StyleProperties.Transform, MotionKit.Quick)
-            .AlignItems(Align.Center)
-            .TestId("backend-" + engine.Kind.ToString().ToLowerInvariant())
             .TabStop(true)
             .OnPointerPressed(_ => _state.SelectBackend(engine.Kind));
     }

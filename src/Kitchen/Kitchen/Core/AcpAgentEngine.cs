@@ -6,9 +6,42 @@ namespace Kitchen.Core;
 /// <summary>
 /// Modular ACP (Agent Client Protocol) JSON-RPC 2.0 stdio adapter (drives <c>opencode acp</c> or any ACP CLI).
 /// </summary>
+/// <summary>Declarative launch &amp; capability profile for any ACP-compatible CLI harness.</summary>
+public sealed record AcpBackendProfile(
+    AgentBackendKind Kind,
+    string DisplayName,
+    string ExecutableName,
+    string[] AcpArgs,
+    string? EnvOverrideVar = null,
+    string? ModelProbeSubcommand = null)
+{
+    public static AcpBackendProfile OpenCode { get; } = new(
+        AgentBackendKind.OpenCode,
+        "OpenCode",
+        "opencode",
+        ["acp"],
+        EnvOverrideVar: "KITCHEN_OPENCODE_PATH",
+        ModelProbeSubcommand: "models");
+
+    public static AcpBackendProfile GeminiCli { get; } = new(
+        AgentBackendKind.GeminiCli,
+        "Gemini CLI",
+        "gemini",
+        ["--experimental-acp"],
+        EnvOverrideVar: "KITCHEN_GEMINI_PATH");
+
+    public static AcpBackendProfile Pi { get; } = new(
+        AgentBackendKind.Pi,
+        "Pi",
+        "pi-acp",
+        [],
+        EnvOverrideVar: "KITCHEN_PI_ACP_PATH");
+}
+
 public sealed class AcpAgentEngine : IAgentEngine, IDisposable
 {
     private readonly AppState _state;
+    private readonly AcpBackendProfile _profile;
     private readonly JsonRpcStdioClient _rpc;
     private readonly Dictionary<string, StepNode> _stepsByToolCallId = new(StringComparer.Ordinal);
     private readonly StringBuilder _msgBuffer = new();
@@ -22,15 +55,16 @@ public sealed class AcpAgentEngine : IAgentEngine, IDisposable
     private string? _pendingAllowOptionId;
     private string? _pendingDenyOptionId;
 
-    public AcpAgentEngine(AppState state)
+    public AcpAgentEngine(AppState state, AcpBackendProfile? profile = null)
     {
         _state = state;
+        _profile = profile ?? AcpBackendProfile.OpenCode;
         _uiSync = SynchronizationContext.Current;
         _rpc = new JsonRpcStdioClient(HandleServerRequest, HandleNotification, OnExited);
     }
 
-    public AgentBackendKind Kind => AgentBackendKind.OpenCode;
-    public string DisplayName => "OpenCode";
+    public AgentBackendKind Kind => _profile.Kind;
+    public string DisplayName => _profile.DisplayName;
     public bool Available => IsAvailable();
     public bool IsRunning => _state.Running;
     public string? ActiveSessionId => _sessionId;
@@ -43,12 +77,12 @@ public sealed class AcpAgentEngine : IAgentEngine, IDisposable
 
     public async Task<IReadOnlyList<AgentModelInfo>> ListModelsAsync()
     {
-        if (!IsAvailable())
+        if (string.IsNullOrWhiteSpace(_profile.ModelProbeSubcommand) || !IsAvailable())
             return [];
-        return await Task.Run(ProbeOpenCodeModels).ConfigureAwait(false);
+        return await Task.Run(ProbeModels).ConfigureAwait(false);
     }
 
-    public static bool IsAvailable() => ResolveLaunchTarget() is not null;
+    public bool IsAvailable() => ResolveLaunchTarget() is not null;
 
     public void Start(string goalKey) => StartCustom(I18n.T(goalKey));
 
@@ -353,7 +387,7 @@ public sealed class AcpAgentEngine : IAgentEngine, IDisposable
             return;
 
         (string fileName, string[] args) = ResolveLaunchTarget()
-            ?? throw new InvalidOperationException("opencode CLI not found in PATH or %APPDATA%\\npm");
+            ?? throw new InvalidOperationException($"{_profile.ExecutableName} CLI not found in PATH or %APPDATA%\\npm");
 
         _rpc.Start(fileName, args, WorkingDirectory);
         _ = await _rpc.SendRequestAsync("initialize", new JsonObject
@@ -483,15 +517,21 @@ public sealed class AcpAgentEngine : IAgentEngine, IDisposable
         return arr;
     }
 
-    private static IReadOnlyList<AgentModelInfo> ProbeOpenCodeModels()
+    private IReadOnlyList<AgentModelInfo> ProbeModels()
     {
+        string sub = _profile.ModelProbeSubcommand ?? string.Empty;
+        if (sub.Length == 0)
+            return [];
+
         (string fileName, string[] baseArgs)? target = ResolveLaunchTarget();
         if (target is null)
             return [];
 
         try
         {
-            string args = target.Value.baseArgs.Length >= 2 ? $"\"{target.Value.baseArgs[0]}\" models" : "models";
+            string args = target.Value.fileName.Equals("cmd.exe", StringComparison.OrdinalIgnoreCase) && target.Value.baseArgs.Length >= 2
+                ? $"\"{target.Value.baseArgs[1]}\" {sub}"
+                : sub;
             using var proc = new System.Diagnostics.Process
             {
                 StartInfo = new System.Diagnostics.ProcessStartInfo
@@ -526,9 +566,7 @@ public sealed class AcpAgentEngine : IAgentEngine, IDisposable
                     continue;
 
                 string shortName = id[(id.IndexOf('/') + 1)..];
-                IReadOnlyList<string> efforts = InferOpenCodeEfforts(shortName);
-                string defEffort = efforts.Count > 0 ? efforts[Math.Min(1, efforts.Count - 1)] : string.Empty;
-                models.Add(new AgentModelInfo(id, shortName, "OpenCode ACP", efforts, defEffort, models.Count == 0));
+                models.Add(new AgentModelInfo(id, shortName, $"{_profile.DisplayName} ACP", [], string.Empty, models.Count == 0));
             }
             return models;
         }
@@ -551,19 +589,48 @@ public sealed class AcpAgentEngine : IAgentEngine, IDisposable
         return ["low", "medium"];
     }
 
-    private static (string FileName, string[] Args)? ResolveLaunchTarget()
+    private (string FileName, string[] Args)? ResolveLaunchTarget()
     {
-        if (!OperatingSystem.IsWindows())
-            return null;
+        string name = _profile.ExecutableName;
+        string[] acpArgs = _profile.AcpArgs;
 
-        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        string opencodeCmd = Path.Combine(appData, "npm", "opencode.cmd");
-        if (File.Exists(opencodeCmd))
-            return ("cmd.exe", ["/c", opencodeCmd, "acp"]);
+        if (!string.IsNullOrWhiteSpace(_profile.EnvOverrideVar))
+        {
+            string? custom = Environment.GetEnvironmentVariable(_profile.EnvOverrideVar!);
+            if (!string.IsNullOrWhiteSpace(custom) && File.Exists(custom))
+                return WrapCommand(custom, acpArgs);
+        }
 
-        string? exe = JsonRpcStdioClient.FindOnPath("opencode.exe");
-        return exe is not null ? (exe, ["acp"]) : null;
+        if (OperatingSystem.IsWindows())
+        {
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string npmCmd = Path.Combine(appData, "npm", name + ".cmd");
+            if (File.Exists(npmCmd))
+                return ("cmd.exe", ["/c", npmCmd, .. acpArgs]);
+
+            string localExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", name + ".exe");
+            if (File.Exists(localExe))
+                return (localExe, acpArgs);
+
+            string? pathExe = JsonRpcStdioClient.FindOnPath(name + ".exe")
+                ?? JsonRpcStdioClient.FindOnPath(name + ".cmd");
+            if (pathExe is not null)
+                return WrapCommand(pathExe, acpArgs);
+        }
+        else
+        {
+            string? pathBin = JsonRpcStdioClient.FindOnPath(name);
+            if (pathBin is not null)
+                return (pathBin, acpArgs);
+        }
+
+        return null;
     }
+
+    private static (string FileName, string[] Args) WrapCommand(string path, string[] args) =>
+        path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)
+            ? ("cmd.exe", ["/c", path, .. args])
+            : (path, args);
 
     public void Dispose() => _rpc.Dispose();
 }
