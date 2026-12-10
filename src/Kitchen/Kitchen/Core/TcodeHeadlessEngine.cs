@@ -49,11 +49,7 @@ public sealed class TcodeHeadlessEngine : IAgentEngine, IDisposable
             // Fallback when tcode-headless is offline or /models is absent.
         }
 
-        return
-        [
-            new("tcode-default", "tcode Default", "Remote controller default model", ["low", "medium", "high"], "medium", IsDefault: true),
-            new("tcode-deep", "tcode Deep", "High-reasoning controller tier", ["low", "medium", "high", "xhigh"], "high"),
-        ];
+        return [];
     }
 
     private string BaseUrl => _state.TcodeEndpoint.TrimEnd('/');

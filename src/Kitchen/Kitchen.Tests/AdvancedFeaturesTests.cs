@@ -152,7 +152,7 @@ public sealed class AdvancedFeaturesTests
         {
             var state = new AppState(seedMockData: false)
             {
-                ActiveBackend = AgentBackendKind.Mock,
+                ActiveBackend = AgentBackendKind.ClaudeCode,
                 KitchenOpen = true,
                 ProjectDirectory = tempDir,
                 WorkspaceBrowseDir = tempDir,
@@ -521,7 +521,7 @@ public sealed class AdvancedFeaturesTests
             var state = new AppState(new BrowserTestFakeDesktop(), seedMockData: false)
             {
                 KitchenOpen = true,
-                ActiveBackend = AgentBackendKind.Mock,
+                ActiveBackend = AgentBackendKind.Codex,
                 ProjectDirectory = tempDir,
                 WorkspaceBrowseDir = tempDir,
             };
@@ -537,6 +537,7 @@ public sealed class AdvancedFeaturesTests
             Assert.AreEqual(SnapshotKind.Folder, staged.Kind);
 
             // 2. AgentPanel exposes AskApproval / AutoReview / FullAccess modes, models, and effort tiers
+            state.TestEngineOverride = new FakeAgentEngine(state);
             state.AgentPanelOpen = true;
             using UITest ui = UITest.Mount(() => new KitchenView(state), new Size(1380, 920));
             ui.RunUntilIdle();

@@ -403,7 +403,7 @@ public sealed partial class KitchenView : Component
             _ = ThemeManager.CurrentId;
 
             IAgentEngine engine = _state.Engine;
-            bool ready = engine.Available || engine.Kind == AgentBackendKind.Mock;
+            bool ready = engine.Available;
             string sessionTag = engine.ActiveSessionId is { Length: > 0 } sid
                 ? "#" + (sid.Length > 6 ? sid[..6] : sid)
                 : I18n.T("agent.session_new_badge");

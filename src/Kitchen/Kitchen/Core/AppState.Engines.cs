@@ -4,9 +4,11 @@ namespace Kitchen.Core;
 
 public sealed partial class AppState
 {
-    private MockEngine _mockEngine = null!;
     private CodexAppServerEngine _codexEngine = null!;
-    private AcpAgentEngine _acpEngine = null!;
+    private ClaudeCodeEngine _claudeCodeEngine = null!;
+    private AcpAgentEngine _openCodeEngine = null!;
+    private AcpAgentEngine _geminiEngine = null!;
+    private AcpAgentEngine _piEngine = null!;
     private TcodeHeadlessEngine _tcodeEngine = null!;
     private KitchenMcpServer? _mcpServer;
 
@@ -60,41 +62,57 @@ public sealed partial class AppState
     private readonly Dictionary<AgentBackendKind, string> _modelSelectionByBackend = new();
     private readonly Dictionary<AgentBackendKind, string> _effortSelectionByBackend = new();
 
+    internal IAgentEngine? TestEngineOverride { get; set; }
+
     /// <summary>Currently active execution engine.</summary>
-    public IAgentEngine Engine => ActiveBackend switch
+    public IAgentEngine Engine => TestEngineOverride ?? ActiveBackend switch
     {
         AgentBackendKind.Codex => _codexEngine,
-        AgentBackendKind.OpenCode => _acpEngine,
+        AgentBackendKind.ClaudeCode => _claudeCodeEngine,
+        AgentBackendKind.OpenCode => _openCodeEngine,
+        AgentBackendKind.GeminiCli => _geminiEngine,
+        AgentBackendKind.Pi => _piEngine,
         AgentBackendKind.Tcode => _tcodeEngine,
-        _ => _mockEngine,
+        _ => _codexEngine,
     };
 
-    /// <summary>True when any non-mock backend is active.</summary>
-    public bool UseLiveEngine => ActiveBackend != AgentBackendKind.Mock;
+    /// <summary>True in production (all registered backends are live).</summary>
+    public bool UseLiveEngine => TestEngineOverride is null;
 
     private void InitializeEngines(bool seedMockData)
     {
-        _mockEngine = new MockEngine(this);
+        _ = seedMockData;
         _codexEngine = new CodexAppServerEngine(this);
-        _acpEngine = new AcpAgentEngine(this);
+        _claudeCodeEngine = new ClaudeCodeEngine(this);
+        _openCodeEngine = new AcpAgentEngine(this, AcpBackendProfile.OpenCode);
+        _geminiEngine = new AcpAgentEngine(this, AcpBackendProfile.GeminiCli);
+        _piEngine = new AcpAgentEngine(this, AcpBackendProfile.Pi);
         _tcodeEngine = new TcodeHeadlessEngine(this);
-        Engines = [_codexEngine, _acpEngine, _tcodeEngine, _mockEngine];
+        Engines = [_codexEngine, _claudeCodeEngine, _openCodeEngine, _geminiEngine, _piEngine, _tcodeEngine];
         foreach (IAgentEngine engine in Engines)
             engine.WorkingDirectory = ProjectDirectory;
 
         string? engineMode = Environment.GetEnvironmentVariable("KITCHEN_ENGINE");
-        if (string.Equals(engineMode, "mock", StringComparison.OrdinalIgnoreCase))
-            ActiveBackend = AgentBackendKind.Mock;
+        if (string.Equals(engineMode, "claude", StringComparison.OrdinalIgnoreCase) || string.Equals(engineMode, "claudecode", StringComparison.OrdinalIgnoreCase))
+            ActiveBackend = AgentBackendKind.ClaudeCode;
         else if (string.Equals(engineMode, "opencode", StringComparison.OrdinalIgnoreCase) || string.Equals(engineMode, "acp", StringComparison.OrdinalIgnoreCase))
             ActiveBackend = AgentBackendKind.OpenCode;
+        else if (string.Equals(engineMode, "gemini", StringComparison.OrdinalIgnoreCase) || string.Equals(engineMode, "geminicli", StringComparison.OrdinalIgnoreCase))
+            ActiveBackend = AgentBackendKind.GeminiCli;
+        else if (string.Equals(engineMode, "pi", StringComparison.OrdinalIgnoreCase))
+            ActiveBackend = AgentBackendKind.Pi;
         else if (string.Equals(engineMode, "tcode", StringComparison.OrdinalIgnoreCase))
             ActiveBackend = AgentBackendKind.Tcode;
         else if (string.Equals(engineMode, "codex", StringComparison.OrdinalIgnoreCase))
             ActiveBackend = AgentBackendKind.Codex;
-        else if (!seedMockData && _codexEngine.Available)
+        else if (_codexEngine.Available)
             ActiveBackend = AgentBackendKind.Codex;
+        else if (_claudeCodeEngine.Available)
+            ActiveBackend = AgentBackendKind.ClaudeCode;
+        else if (_openCodeEngine.Available)
+            ActiveBackend = AgentBackendKind.OpenCode;
         else
-            ActiveBackend = AgentBackendKind.Mock;
+            ActiveBackend = AgentBackendKind.Codex;
 
         Engine.ExecutionMode = ExecutionMode;
     }
@@ -102,6 +120,7 @@ public sealed partial class AppState
     /// <summary>Selects a modular backend (<c>Codex</c>, <c>OpenCode</c>, <c>tcode</c>, or <c>Mock</c>) and refreshes its models &amp; sessions.</summary>
     public void SelectBackend(AgentBackendKind kind)
     {
+        TestEngineOverride = null;
         ActiveBackend = kind;
         Engine.WorkingDirectory = ProjectDirectory;
 
@@ -122,7 +141,7 @@ public sealed partial class AppState
         }
 
         SessionVersion++;
-        Notify(I18n.T(kind == AgentBackendKind.Mock ? "toast.engine_mock" : "toast.engine_selected", Engine.DisplayName));
+        Notify(I18n.T("toast.engine_selected", Engine.DisplayName));
         if (AgentPanelOpen)
         {
             _ = RefreshModelsAsync();
@@ -256,18 +275,10 @@ public sealed partial class AppState
     /// <summary>Cycles between live Codex (when available) and local Mock engine from the tray icon.</summary>
     public void ToggleEngine()
     {
-        if (ActiveBackend == AgentBackendKind.Mock)
-        {
-            if (_codexEngine.Available)
-                SelectBackend(AgentBackendKind.Codex);
-            else if (_acpEngine.Available)
-                SelectBackend(AgentBackendKind.OpenCode);
-            else
-                Notify(I18n.T("toast.engine_mock"));
-            return;
-        }
-
-        SelectBackend(AgentBackendKind.Mock);
+        IAgentEngine? next = Engines.FirstOrDefault(e => e.Kind != ActiveBackend && e.Available)
+            ?? Engines.FirstOrDefault(e => e.Kind != ActiveBackend);
+        if (next is not null)
+            SelectBackend(next.Kind);
     }
 
     /// <summary>Updates the working directory for the active engine and refreshes matching sessions.</summary>
@@ -282,6 +293,7 @@ public sealed partial class AppState
         if (Directory.Exists(trimmed))
         {
             WorkspaceBrowseDir = Path.GetFullPath(trimmed);
+            WorkspacePathDraft = WorkspaceBrowseDir;
             RefreshWorkspaceFiles();
         }
         SessionVersion++;
@@ -384,6 +396,7 @@ public sealed partial class AppState
         if (Directory.Exists(trimmed))
         {
             WorkspaceBrowseDir = Path.GetFullPath(trimmed);
+            WorkspacePathDraft = WorkspaceBrowseDir;
             RefreshWorkspaceFiles();
             if (RightPanelTab == 1)
                 _ = RefreshGitStatusAsync();
@@ -483,7 +496,7 @@ public sealed partial class AppState
     public void DisposeEngines()
     {
         _codexEngine.Dispose();
-        _acpEngine.Dispose();
+        _openCodeEngine.Dispose();
         _tcodeEngine.Dispose();
         _mcpServer?.Dispose();
     }

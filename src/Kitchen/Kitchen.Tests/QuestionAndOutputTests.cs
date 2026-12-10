@@ -20,10 +20,11 @@ public sealed class QuestionAndOutputTests
     public void PetQuestionCardCanMinimizeReopenAndSubmit()
     {
         var state = new AppState();
+        state.TestEngineOverride = new FakeAgentEngine(state);
         using UITest ui = UITest.Mount(() => new PetView(state), new Size(Tokens.PetWindowWidth, Tokens.PetWindowHeight));
         ui.RunUntilIdle();
 
-        ((MockEngine)state.Engine).SimulateQuestion("Choose target", "Which layout should we export?", "16:9", "9:16");
+        ((FakeAgentEngine)state.Engine).SimulateQuestion("Choose target", "Which layout should we export?", "16:9", "9:16");
         ui.RunUntilIdle();
 
         Assert.IsNotNull(TryFind(ui, "question-card"));
@@ -59,6 +60,7 @@ public sealed class QuestionAndOutputTests
     public void KitchenViewShowsQuestionAndOutputWithMinimizeAndSnapshot()
     {
         var state = new AppState();
+        state.TestEngineOverride = new FakeAgentEngine(state);
         state.KitchenOpen = true;
         state.ScreenIndex = 0;
 
@@ -66,7 +68,7 @@ public sealed class QuestionAndOutputTests
         ui.RunUntilIdle();
 
         // Question visible on PrepScreen
-        ((MockEngine)state.Engine).SimulateQuestion("Confirm branch", "Create a new branch before editing?", "Yes", "No");
+        ((FakeAgentEngine)state.Engine).SimulateQuestion("Confirm branch", "Create a new branch before editing?", "Yes", "No");
         ui.RunUntilIdle();
 
         Assert.IsNotNull(TryFind(ui, "question-card"));
@@ -135,6 +137,7 @@ public sealed class QuestionAndOutputTests
     public void LongStreamingAndCompletedOutputDoesNotCrashLayout()
     {
         var state = new AppState();
+        state.TestEngineOverride = new FakeAgentEngine(state);
         string longText = string.Join("\n", Enumerable.Range(1, 20).Select(i => $"Line {i}: Detailed model output explaining code changes and verification steps."));
         using (UITest petUi = UITest.Mount(() => new PetView(state), new Size(Tokens.PetWindowWidth, Tokens.PetWindowHeight)))
         {
@@ -156,6 +159,7 @@ public sealed class QuestionAndOutputTests
     public void FlowScreenCompactStepsExpandCollapseAndReplyMarkdownAndQuickBarWork()
     {
         var state = new AppState();
+        state.TestEngineOverride = new FakeAgentEngine(state);
         state.KitchenOpen = true;
         state.ScreenIndex = 1;
 
@@ -236,9 +240,10 @@ public sealed class QuestionAndOutputTests
     public void TypingInFlowReplyAndQuestionInputsPreservesTextFieldInstanceAndFocus()
     {
         var state = new AppState();
+        state.TestEngineOverride = new FakeAgentEngine(state);
         state.KitchenOpen = true;
         state.ScreenIndex = 1;
-        ((MockEngine)state.Engine).SimulateQuestion("Confirm", "Proceed?", "Yes", "No");
+        ((FakeAgentEngine)state.Engine).SimulateQuestion("Confirm", "Proceed?", "Yes", "No");
 
         using UITest ui = UITest.Mount(() => new KitchenView(state), new Size(1280, 820));
         ui.RunUntilIdle();
@@ -258,5 +263,35 @@ public sealed class QuestionAndOutputTests
         Node qInputAfter = ui.FindByTestId("question-input");
         Assert.AreSame(qInputBefore, qInputAfter, "Question TextField must not be recreated on keystrokes");
         Assert.AreEqual("xyz", state.GetQuestionAnswer(state.PendingQuestion!.Items[0].Id));
+    }
+
+    [TestMethod]
+    public async Task ProductionEnginesIncludeCodexClaudeCodeParameterizedAcpAndTcodeWithoutMock()
+    {
+        var state = new AppState(seedMockData: false);
+        AgentBackendKind[] kinds = state.Engines.Select(e => e.Kind).ToArray();
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                AgentBackendKind.Codex,
+                AgentBackendKind.ClaudeCode,
+                AgentBackendKind.OpenCode,
+                AgentBackendKind.GeminiCli,
+                AgentBackendKind.Pi,
+                AgentBackendKind.Tcode,
+            },
+            kinds);
+
+        Assert.IsTrue(state.Engines.All(e => !string.Equals(e.DisplayName, "Mock", StringComparison.OrdinalIgnoreCase)));
+
+        IAgentEngine gemini = state.Engines.First(e => e.Kind == AgentBackendKind.GeminiCli);
+        Assert.AreEqual("Gemini CLI", gemini.DisplayName);
+        if (!gemini.Available)
+            Assert.AreEqual(0, (await gemini.ListModelsAsync()).Count);
+
+        IAgentEngine pi = state.Engines.First(e => e.Kind == AgentBackendKind.Pi);
+        Assert.AreEqual("Pi", pi.DisplayName);
+        if (!pi.Available)
+            Assert.AreEqual(0, (await pi.ListModelsAsync()).Count);
     }
 }

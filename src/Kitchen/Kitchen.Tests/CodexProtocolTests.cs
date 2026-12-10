@@ -222,7 +222,7 @@ epo",
         Assert.AreEqual("Second round reply.", state.Rounds[1].Steps[0].Detail);
 
         // MockEngine attach also populates historical rounds, and StartFreshSession clears them.
-        state.SelectBackend(AgentBackendKind.Mock);
+        state.TestEngineOverride = new FakeAgentEngine(state);
         state.Sessions.Add(new AgentSessionSummary("mock-01", "Tidy", state.ProjectDirectory));
         bool bound = await state.BindSessionAsync("mock-01");
         Assert.IsTrue(bound);

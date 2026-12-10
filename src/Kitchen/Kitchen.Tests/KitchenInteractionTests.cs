@@ -134,7 +134,7 @@ public sealed class KitchenInteractionTests
     }
 
     [TestMethod]
-    public void AgentPanelSwitchesBackendsAndManagesSessions()
+    public async Task AgentPanelSwitchesBackendsAndManagesSessions()
     {
         var state = new AppState() { KitchenOpen = true };
         using UITest ui = UITest.Mount(() => new KitchenView(state), new Size(1280, 820));
@@ -149,9 +149,24 @@ public sealed class KitchenInteractionTests
         ui.RunUntilIdle();
         Assert.AreEqual(AgentBackendKind.Tcode, state.ActiveBackend);
 
-        ui.Click(ui.FindByTestId("backend-mock"));
+        IAgentEngine? unavailable = state.Engines.FirstOrDefault(e => !e.Available && e.Kind != AgentBackendKind.Tcode);
+        if (unavailable is not null)
+        {
+            ui.Click(ui.FindByTestId("backend-" + unavailable.Kind.ToString().ToLowerInvariant()));
+            ui.RunUntilIdle();
+            Assert.AreEqual(AgentBackendKind.Tcode, state.ActiveBackend, "Uninstalled CLI backend must stay disabled");
+        }
+
+        IAgentEngine? availableCli = state.Engines.FirstOrDefault(e => e.Available);
+        if (availableCli is not null)
+        {
+            ui.Click(ui.FindByTestId("backend-" + availableCli.Kind.ToString().ToLowerInvariant()));
+            ui.RunUntilIdle();
+            Assert.AreEqual(availableCli.Kind, state.ActiveBackend);
+        }
+        state.TestEngineOverride = new FakeAgentEngine(state);
+        await state.RefreshSessionsAsync();
         ui.RunUntilIdle();
-        Assert.AreEqual(AgentBackendKind.Mock, state.ActiveBackend);
         Assert.IsTrue(state.Sessions.Count >= 2);
 
         ui.Click(ui.FindByTestId("session-use-" + state.Sessions[0].Id));

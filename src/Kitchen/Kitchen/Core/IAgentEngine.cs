@@ -3,9 +3,11 @@ namespace Kitchen.Core;
 /// <summary>Modular execution backends selectable in the Kitchen Agent panel.</summary>
 public enum AgentBackendKind
 {
-    Mock,
     Codex,
+    ClaudeCode,
     OpenCode,
+    GeminiCli,
+    Pi,
     Tcode,
 }
 
@@ -57,7 +59,7 @@ public sealed record KitchenDispatch(
 
 /// <summary>
 /// Modular contract between the Kitchen UI shell and any execution backend
-/// (<see cref="MockEngine"/>, <see cref="CodexAppServerEngine"/>, <see cref="AcpAgentEngine"/>, or <see cref="TcodeHeadlessEngine"/>).
+/// (<see cref="CodexAppServerEngine"/>, <see cref="ClaudeCodeEngine"/>, <see cref="AcpAgentEngine"/>, or <see cref="TcodeHeadlessEngine"/>).
 /// </summary>
 public interface IAgentEngine
 {
