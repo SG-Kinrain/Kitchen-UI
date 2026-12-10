@@ -198,49 +198,32 @@ public sealed partial class WorkspacePanel : Component
 
     private Node BuildFilesTab()
     {
-        IReadOnlyList<WorkspaceEntry> entries = _state.VisibleWorkspaceEntries();
         IReadOnlyList<string> candidates = _state.CandidateProjectDirectories();
-        bool isCurrentProject = string.Equals(
-            _state.WorkspaceBrowseDir.TrimEnd(Path.DirectorySeparatorChar),
-            _state.ProjectDirectory.TrimEnd(Path.DirectorySeparatorChar),
-            StringComparison.OrdinalIgnoreCase);
 
         return Column(
                 Row(
-                        W.IconButton(FluentIcons.FolderArrowUp20Regular, I18n.T("right.files.parent"), () => _state.BrowseWorkspaceParent())
-                            .TestId("ws-parent"),
-                        W.IconButton(FluentIcons.Home20Regular, I18n.T("right.files.home"), () => _state.BrowseWorkspaceRoot())
-                            .TestId("ws-home"),
-                        W.IconButton(FluentIcons.FolderOpen20Regular, I18n.T("agent.project_browse"), () => _ = PickWorkspaceFolderAsync())
-                            .TestId("ws-pick-folder"),
-                        W.IconButton(
-                                FluentIcons.Checkmark20Regular,
-                                I18n.T("right.files.set_project"),
-                                () => _state.UseWorkspaceAsProject(_state.WorkspaceBrowseDir),
-                                isCurrentProject ? Tokens.Green : Tokens.Accent)
-                            .TestId("ws-set-project"),
-                        W.IconButton(FluentIcons.Open20Regular, I18n.T("right.files.reveal"), () => _state.Desktop.TryRevealPath(_state.WorkspaceBrowseDir))
-                            .TestId("ws-reveal"),
-                        Spacer(),
-                        Text(() => _state.WorkspaceEntries.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                        TextField(() => _state.WorkspacePathDraft, v => _state.WorkspacePathDraft = v)
+                            .Placeholder(I18n.T("right.files.path_placeholder"))
                             .FontSize(10.5f)
-                            .Foreground(Tokens.InkFaint))
-                    .Gap(2)
+                            .Background(Tokens.CanvasWell)
+                            .Foreground(Tokens.Ink)
+                            .Border(1, Tokens.StrokeSubtle)
+                            .CornerRadius(7)
+                            .Padding(8, 4)
+                            .TestId("ws-path-input")
+                            .OnKeyDown(e =>
+                            {
+                                if (e.Kind == KeyEventKind.Down && e.Key == Key.Enter)
+                                {
+                                    e.Handled = true;
+                                    _state.NavigateWorkspacePathDraft();
+                                }
+                            })
+                            .Grow(),
+                        W.IconButton(FluentIcons.ArrowForward20Regular, I18n.T("right.browser.go"), () => _state.NavigateWorkspacePathDraft(), Tokens.Accent)
+                            .TestId("ws-path-go"))
+                    .Gap(4)
                     .AlignItems(Align.Center),
-                Text(() => _state.WorkspaceBrowseDir)
-                    .FontSize(10)
-                    .Foreground(Tokens.InkFaint)
-                    .MaxLines(1)
-                    .Padding(8, 4)
-                    .CornerRadius(6)
-                    .Background(Tokens.CanvasWell)
-                    .Border(1, Tokens.StrokeSubtle)
-                    .ToolTip(_state.WorkspaceBrowseDir),
-                candidates.Count > 1
-                    ? (Node)W.HorizontalScroll(
-                            Row(candidates.Take(5).Select(dir => (Node)CandidateDirChip(dir)).ToArray()).Gap(5))
-                        .Height(26)
-                    : Stack(),
                 TextField(() => _state.WorkspaceFilter, v => _state.WorkspaceFilter = v)
                     .Placeholder(I18n.T("right.files.filter"))
                     .FontSize(11)
@@ -248,19 +231,58 @@ public sealed partial class WorkspacePanel : Component
                     .Foreground(Tokens.Ink)
                     .Border(1, Tokens.StrokeSubtle)
                     .CornerRadius(8)
-                    .Padding(9, 5),
-                entries.Count == 0
-                    ? (Node)Stack(W.Empty(I18n.T("right.files.empty"), FluentIcons.Folder20Regular))
-                        .Padding(12, 24)
-                        .AlignSelf(Align.Center, Align.Center)
-                        .Grow()
-                    : ScrollView(
-                            Column(entries.Select(BuildWorkspaceEntryRow).ToArray())
-                                .Gap(4)
-                                .AlignItems(Align.Stretch),
-                            ScrollAxes.Vertical)
-                        .ScrollBars(true)
-                        .Grow())
+                    .Padding(9, 5)
+                    .TestId("ws-filter-input"),
+                Dynamic(() =>
+                {
+                    bool isCurrentProject = string.Equals(
+                        _state.WorkspaceBrowseDir.TrimEnd(Path.DirectorySeparatorChar),
+                        _state.ProjectDirectory.TrimEnd(Path.DirectorySeparatorChar),
+                        StringComparison.OrdinalIgnoreCase);
+
+                    return Row(
+                            W.IconButton(FluentIcons.FolderArrowUp20Regular, I18n.T("right.files.parent"), () => _state.BrowseWorkspaceParent())
+                                .TestId("ws-parent"),
+                            W.IconButton(FluentIcons.Home20Regular, I18n.T("right.files.home"), () => _state.BrowseWorkspaceRoot())
+                                .TestId("ws-home"),
+                            W.IconButton(FluentIcons.FolderOpen20Regular, I18n.T("agent.project_browse"), () => _ = PickWorkspaceFolderAsync())
+                                .TestId("ws-pick-folder"),
+                            W.IconButton(
+                                    FluentIcons.Checkmark20Regular,
+                                    I18n.T("right.files.set_project"),
+                                    () => _state.UseWorkspaceAsProject(_state.WorkspaceBrowseDir),
+                                    isCurrentProject ? Tokens.Green : Tokens.Accent)
+                                .TestId("ws-set-project"),
+                            W.IconButton(FluentIcons.Open20Regular, I18n.T("right.files.reveal"), () => _state.Desktop.TryRevealPath(_state.WorkspaceBrowseDir))
+                                .TestId("ws-reveal"),
+                            Spacer(),
+                            Text(() => _state.WorkspaceEntries.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                                .FontSize(10.5f)
+                                .Foreground(Tokens.InkFaint))
+                        .Gap(2)
+                        .AlignItems(Align.Center);
+                }),
+                candidates.Count > 1
+                    ? (Node)W.HorizontalScroll(
+                            Row(candidates.Take(5).Select(dir => (Node)CandidateDirChip(dir)).ToArray()).Gap(5))
+                        .Height(26)
+                    : Stack(),
+                Dynamic(() =>
+                {
+                    IReadOnlyList<WorkspaceEntry> entries = _state.VisibleWorkspaceEntries();
+                    return entries.Count == 0
+                        ? (Node)Stack(W.Empty(I18n.T("right.files.empty"), FluentIcons.Folder20Regular))
+                            .Padding(12, 24)
+                            .AlignSelf(Align.Center, Align.Center)
+                            .Grow()
+                        : ScrollView(
+                                Column(entries.Select(BuildWorkspaceEntryRow).ToArray())
+                                    .Gap(4)
+                                    .AlignItems(Align.Stretch),
+                                ScrollAxes.Vertical)
+                            .ScrollBars(true)
+                            .Grow();
+                }).Grow())
             .Gap(7)
             .AlignItems(Align.Stretch)
             .Grow();

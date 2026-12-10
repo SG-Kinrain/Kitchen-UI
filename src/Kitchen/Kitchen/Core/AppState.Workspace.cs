@@ -64,6 +64,9 @@ public sealed partial class AppState
     /// <summary>Directory currently browsed in the right-side workspace file tab.</summary>
     [State] public partial string WorkspaceBrowseDir { get; set; } = string.Empty;
 
+    /// <summary>Editable directory path draft in the workspace files tab.</summary>
+    [State] public partial string WorkspacePathDraft { get; set; } = string.Empty;
+
     /// <summary>Filename filter inside the workspace file browser.</summary>
     [State] public partial string WorkspaceFilter { get; set; } = string.Empty;
 
@@ -124,8 +127,11 @@ public sealed partial class AppState
         {
             string initial = Directory.Exists(ProjectDirectory) ? ProjectDirectory : Environment.CurrentDirectory;
             WorkspaceBrowseDir = initial;
+            WorkspacePathDraft = initial;
             RefreshWorkspaceFiles();
         }
+        if (string.IsNullOrEmpty(WorkspacePathDraft) && !string.IsNullOrEmpty(WorkspaceBrowseDir))
+            WorkspacePathDraft = WorkspaceBrowseDir;
         else if (WorkspaceEntries.Count == 0)
         {
             RefreshWorkspaceFiles();
@@ -140,6 +146,7 @@ public sealed partial class AppState
 
         string full = Path.GetFullPath(path);
         WorkspaceBrowseDir = full;
+        WorkspacePathDraft = full;
         WorkspaceFilter = string.Empty;
         RefreshWorkspaceFiles();
         if (RightPanelTab == 1)
@@ -148,6 +155,13 @@ public sealed partial class AppState
     }
 
     /// <summary>Navigates the workspace file browser up to its parent directory.</summary>
+    public void NavigateWorkspacePathDraft()
+    {
+        string target = WorkspacePathDraft.Trim();
+        if (!BrowseWorkspaceDirectory(target))
+            Notify(I18n.T("right.files.path_not_found"));
+    }
+
     public bool BrowseWorkspaceParent()
     {
         if (string.IsNullOrWhiteSpace(WorkspaceBrowseDir))
@@ -176,6 +190,7 @@ public sealed partial class AppState
         string full = Path.GetFullPath(path);
         SetProjectDirectory(full);
         WorkspaceBrowseDir = full;
+        WorkspacePathDraft = full;
         RefreshWorkspaceFiles();
         _ = RefreshGitStatusAsync();
         Notify(I18n.T("toast.project_set", Path.GetFileName(full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) is { Length: > 0 } name ? name : full));

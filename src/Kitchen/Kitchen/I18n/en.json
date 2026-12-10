@@ -269,5 +269,9 @@
   "flow.quick.agree": "Agree",
   "flow.quick.execute": "Proceed",
   "flow.step_expand": "Expand details",
-  "flow.step_collapse": "Collapse details"
+  "flow.step_collapse": "Collapse details",
+  "agent.backend_offline": "{0} is not available on this machine",
+  "agent.backend_not_installed": "{0} not detected (install CLI to enable)",
+  "right.files.path_placeholder": "Enter directory path, press Enter…",
+  "right.files.path_not_found": "Directory not found"
 }

@@ -213,7 +213,7 @@ public sealed class WorkspacePanelTests
 
             var state = new AppState(new WorkspaceFakeDesktop(), seedMockData: false)
             {
-                ActiveBackend = AgentBackendKind.Mock,
+                ActiveBackend = AgentBackendKind.ClaudeCode,
                 KitchenOpen = true,
                 AgentPanelOpen = true,
                 ProjectDirectory = tempA,
@@ -254,7 +254,7 @@ public sealed class WorkspacePanelTests
         {
             var state = new AppState(new WorkspaceFakeDesktop(), seedMockData: false)
             {
-                ActiveBackend = AgentBackendKind.Mock,
+                ActiveBackend = AgentBackendKind.ClaudeCode,
                 ProjectDirectory = tempStart,
                 WorkspaceBrowseDir = tempStart,
             };
@@ -283,5 +283,52 @@ public sealed class WorkspacePanelTests
             dir = dir.Parent;
         }
         return null;
+    }
+
+    [TestMethod]
+    public void FilesTabEditablePathAndControlOrderWorkWithoutLosingFocus()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "kitchen-ws-nav-" + Guid.NewGuid().ToString("N")[..6]);
+        string subDir = Path.Combine(tempRoot, "Sub");
+        Directory.CreateDirectory(subDir);
+
+        try
+        {
+            var state = new AppState(new WorkspaceFakeDesktop(), seedMockData: false)
+            {
+                KitchenOpen = true,
+                RightPanelOpen = true,
+                RightPanelTab = 0,
+                ProjectDirectory = tempRoot,
+                WorkspaceBrowseDir = tempRoot,
+            };
+            state.RefreshWorkspaceFiles();
+
+            using UITest ui = UITest.Mount(() => new KitchenView(state), new Size(1280, 820));
+            ui.RunUntilIdle();
+
+            Node pathInput = ui.FindByTestId("ws-path-input");
+            Node filterInput = ui.FindByTestId("ws-filter-input");
+            Node parentBtn = ui.FindByTestId("ws-parent");
+
+            Assert.IsTrue(pathInput.BoundsInWindow.Y < filterInput.BoundsInWindow.Y, "Path input must be above search filter");
+            Assert.IsTrue(filterInput.BoundsInWindow.Y < parentBtn.BoundsInWindow.Y, "Action buttons must be below search filter");
+
+            state.WorkspacePathDraft = subDir;
+            ui.RunUntilIdle();
+            Assert.AreSame(pathInput, ui.FindByTestId("ws-path-input"), "Path TextField must keep identity on edit");
+
+            ui.Click(ui.FindByTestId("ws-path-go"));
+            ui.RunUntilIdle();
+            Assert.AreEqual(Path.GetFullPath(subDir), state.WorkspaceBrowseDir);
+
+            ui.Click(ui.FindByTestId("ws-parent"));
+            ui.RunUntilIdle();
+            Assert.AreEqual(Path.GetFullPath(tempRoot), state.WorkspaceBrowseDir);
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
     }
 }

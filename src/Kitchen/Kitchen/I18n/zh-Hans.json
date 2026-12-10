@@ -269,5 +269,9 @@
   "flow.quick.agree": "同意",
   "flow.quick.execute": "请执行",
   "flow.step_expand": "展开详情",
-  "flow.step_collapse": "收起详情"
+  "flow.step_collapse": "收起详情",
+  "agent.backend_offline": "当前环境未检测到 {0}，请先安装或启动对应后端",
+  "agent.backend_not_installed": "未检测到安装 {0}，暂不可用",
+  "right.files.path_placeholder": "输入目录路径，回车切换…",
+  "right.files.path_not_found": "目录不存在，请检查路径"
 }
